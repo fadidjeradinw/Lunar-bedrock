@@ -521,7 +521,7 @@ class FloatingHudService : Service() {
             typeface = Typeface.DEFAULT_BOLD
         })
         right.addView(TextView(this).apply {
-            text = sel.description
+            text = sel.desc
             setTextColor(Color.parseColor("#A1A1AA"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setPadding(0, dp(2), 0, dp(10))
