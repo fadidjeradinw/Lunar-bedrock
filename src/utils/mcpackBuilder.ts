@@ -1,9 +1,4 @@
-import { McpackConfig } from '../types/client';
-
-/**
- * Pure zero-dependency ZIP (STORE method) builder that emits a valid
- * Minecraft Bedrock .mcpack resource pack importable directly on Android/iOS/Windows.
- */
+import { ClientProfile, CrosshairStyle, ScriptTemplate } from '../types/client';
 
 interface ZipEntry {
   name: string;
@@ -118,6 +113,14 @@ function makeUuid(): string {
   });
 }
 
+function hexToRgbNorm(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return [1, 0.18, 0.3];
+  return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+}
+
 async function canvasToBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -130,77 +133,110 @@ async function canvasToBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   });
 }
 
-async function renderPackIcon(accentColor: string): Promise<Uint8Array> {
+async function renderFlarialPackIcon(accent: string): Promise<Uint8Array> {
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 128;
   const ctx = c.getContext('2d')!;
   const grad = ctx.createLinearGradient(0, 0, 128, 128);
-  grad.addColorStop(0, '#090B10');
-  grad.addColorStop(1, '#121D33');
+  grad.addColorStop(0, '#0E0B0E');
+  grad.addColorStop(1, '#1E1519');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
 
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 4;
-  ctx.strokeRect(6, 6, 116, 116);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, 112, 112);
 
-  ctx.fillStyle = '#F8FAFC';
+  // Geometric Flarial-style winged "F" emblem
+  ctx.fillStyle = accent;
   ctx.beginPath();
-  ctx.arc(62, 64, 34, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#0D1526';
-  ctx.beginPath();
-  ctx.arc(76, 56, 28, 0, Math.PI * 2);
+  ctx.moveTo(36, 30);
+  ctx.lineTo(96, 30);
+  ctx.lineTo(86, 48);
+  ctx.lineTo(54, 48);
+  ctx.lineTo(54, 60);
+  ctx.lineTo(82, 60);
+  ctx.lineTo(74, 76);
+  ctx.lineTo(54, 76);
+  ctx.lineTo(54, 98);
+  ctx.lineTo(36, 98);
+  ctx.closePath();
   ctx.fill();
 
   return canvasToBytes(c);
 }
 
-async function renderCrosshairPng(cfg: McpackConfig): Promise<Uint8Array> {
+async function renderCrosshairPng(
+  style: CrosshairStyle,
+  color: string,
+  thickness: number,
+  outline: boolean,
+): Promise<Uint8Array> {
   const c = document.createElement('canvas');
   c.width = 16;
   c.height = 16;
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 16, 16);
-  ctx.fillStyle = cfg.crosshairColor;
-  const t = Math.max(1, Math.min(2, cfg.crosshairThickness));
+  const t = Math.max(1, Math.min(3, Math.round(thickness)));
+  const start = Math.floor(8 - t / 2);
 
-  if (cfg.crosshairStyle === 'dot') {
-    ctx.fillRect(7, 7, 2, 2);
-  } else if (cfg.crosshairStyle === 'circle') {
-    ctx.strokeStyle = cfg.crosshairColor;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(8, 8, 5, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillRect(7, 7, 2, 2);
-  } else if (cfg.crosshairStyle === 'tshape') {
-    ctx.fillRect(3, 7, 10, t);
-    ctx.fillRect(7, 7, t, 6);
-  } else {
-    ctx.fillRect(3, 7, 10, t);
-    ctx.fillRect(7, 3, t, 10);
+  const drawShape = (fill: string, pad: number) => {
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = fill;
+    if (style === 'dot') {
+      ctx.fillRect(7 - pad, 7 - pad, 2 + pad * 2, 2 + pad * 2);
+    } else if (style === 'circle') {
+      ctx.lineWidth = 1.4 + pad;
+      ctx.beginPath();
+      ctx.arc(8, 8, 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillRect(7 - pad, 7 - pad, 2 + pad * 2, 2 + pad * 2);
+    } else if (style === 'tshape') {
+      ctx.fillRect(3 - pad, start - pad, 10 + pad * 2, t + pad * 2);
+      ctx.fillRect(start - pad, start - pad, t + pad * 2, 6 + pad * 2);
+    } else if (style === 'arrow') {
+      ctx.lineWidth = t + pad * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(4, 10);
+      ctx.lineTo(8, 5);
+      ctx.lineTo(12, 10);
+      ctx.stroke();
+    } else {
+      ctx.fillRect(2 - pad, start - pad, 12 + pad * 2, t + pad * 2);
+      ctx.fillRect(start - pad, 2 - pad, t + pad * 2, 12 + pad * 2);
+    }
+  };
+
+  if (outline) {
+    drawShape('rgba(0,0,0,0.85)', 1);
   }
-
+  drawShape(color, 0);
   return canvasToBytes(c);
 }
 
-async function renderLowFirePng(frame: number): Promise<Uint8Array> {
+async function renderLowFirePng(frame: number, heightPct: number, soulTint: boolean): Promise<Uint8Array> {
   const c = document.createElement('canvas');
   c.width = 16;
   c.height = 16;
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 16, 16);
 
+  const maxH = Math.max(2, Math.min(12, Math.round((heightPct / 100) * 14)));
   for (let x = 0; x < 16; x++) {
-    const h = 3 + ((x * 5 + frame * 3) % 4);
-    const yStart = 16 - h;
-    ctx.fillStyle = frame === 0 ? '#F97316' : '#FB923C';
-    ctx.fillRect(x, yStart, 1, h);
-    if (h >= 5) {
-      ctx.fillStyle = '#FDE047';
-      ctx.fillRect(x, 14, 1, 2);
+    const wave = (x * 5 + frame * 3) % Math.max(2, Math.ceil(maxH * 0.55));
+    const h = Math.max(2, maxH - wave);
+    ctx.fillStyle = soulTint
+      ? frame === 0
+        ? '#0EA5E9'
+        : '#38BDF8'
+      : frame === 0
+        ? '#F97316'
+        : '#FB923C';
+    ctx.fillRect(x, 16 - h, 1, h);
+    if (h >= 3) {
+      ctx.fillStyle = soulTint ? '#BAE6FD' : '#FDE047';
+      ctx.fillRect(x, 15, 1, 1);
     }
   }
   return canvasToBytes(c);
@@ -215,7 +251,11 @@ async function renderTransparentPng(size = 16): Promise<Uint8Array> {
   return canvasToBytes(c);
 }
 
-async function renderDarkHotbarSlot(selected: boolean, accent: string): Promise<Uint8Array> {
+async function renderDarkHotbarSlot(
+  selected: boolean,
+  accent: string,
+  opacityPct: number,
+): Promise<Uint8Array> {
   const c = document.createElement('canvas');
   c.width = selected ? 24 : 20;
   c.height = selected ? 24 : 22;
@@ -229,217 +269,300 @@ async function renderDarkHotbarSlot(selected: boolean, accent: string): Promise<
     ctx.lineWidth = 1;
     ctx.strokeRect(2.5, 2.5, 19, 19);
   } else {
-    ctx.fillStyle = 'rgba(9, 11, 16, 0.72)';
+    const a = Math.max(0.25, Math.min(0.95, opacityPct / 100));
+    ctx.fillStyle = `rgba(14, 11, 14, ${a.toFixed(2)})`;
     ctx.fillRect(0, 0, 20, 22);
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, 0.5, 19, 21);
   }
   return canvasToBytes(c);
 }
 
-export async function buildLunarMcpack(
-  cfg: McpackConfig,
-): Promise<{ blob: Blob; filename: string; fileCount: number }> {
+function makeFogJson(identifier: string, start: number, end: number, color: string) {
+  return {
+    format_version: '1.16.100',
+    'minecraft:fog_settings': {
+      description: { identifier },
+      distance: {
+        air: { fog_start: start, fog_end: end, fog_color: color, render_distance_type: 'fixed' },
+        water: { fog_start: start, fog_end: end, fog_color: '#1b3a4b', render_distance_type: 'fixed' },
+        lava: { fog_start: start, fog_end: end, fog_color: '#8f2d14', render_distance_type: 'fixed' },
+        powder_snow: { fog_start: start, fog_end: end, fog_color: '#dbeafe', render_distance_type: 'fixed' },
+      },
+    },
+  };
+}
+
+export async function buildFlarialMcpack(
+  profile: ClientProfile,
+  accentHex: string,
+): Promise<{ blob: Blob; filename: string; fileCount: number; enabledList: string[] }> {
   const entries: ZipEntry[] = [];
+  const enabledList: string[] = [];
+  const m = profile.modules;
+  const isOn = (id: string) => Boolean(m[id]?.enabled);
 
   const manifest = {
     format_version: 2,
     header: {
-      name: cfg.packName.trim() || 'Lunar BE Client Pack',
-      description:
-        cfg.description.trim() ||
-        'Lunar-style PvP, Item Physics, Freelook & FPS pack for original Minecraft Bedrock Edition',
+      name: profile.packName.trim() || 'Flarial BE Pack',
+      description: `Flarial-inspired Bedrock client pack (${profile.name}) — built for original Minecraft Bedrock Edition`,
       uuid: makeUuid(),
-      version: [1, 1, 0],
+      version: [2, 0, 0],
       min_engine_version: [1, 20, 0],
     },
     modules: [
       {
-        description: 'Lunar BE Client Resources',
+        description: 'Flarial BE Client Resources',
         type: 'resources',
         uuid: makeUuid(),
-        version: [1, 1, 0],
+        version: [2, 0, 0],
       },
     ],
   };
 
-  entries.push({
-    name: 'manifest.json',
-    data: strToBytes(JSON.stringify(manifest, null, 2)),
-  });
+  entries.push({ name: 'manifest.json', data: strToBytes(JSON.stringify(manifest, null, 2)) });
+  entries.push({ name: 'pack_icon.png', data: await renderFlarialPackIcon(accentHex) });
 
-  entries.push({
-    name: 'pack_icon.png',
-    data: await renderPackIcon(cfg.crosshairColor),
-  });
-
-  if (cfg.crosshairEnabled) {
+  // Custom Crosshair
+  if (isOn('crosshair')) {
+    const s = m.crosshair.settings;
+    enabledList.push(`Crosshair (${s.style})`);
     entries.push({
       name: 'textures/ui/crosshair.png',
-      data: await renderCrosshairPng(cfg),
+      data: await renderCrosshairPng(
+        (s.style as CrosshairStyle) || 'cross',
+        String(s.color || accentHex),
+        Number(s.thickness || 2),
+        Boolean(s.outline),
+      ),
     });
   }
 
-  if (cfg.lowFire) {
-    entries.push({
-      name: 'textures/blocks/fire_0.png',
-      data: await renderLowFirePng(0),
-    });
-    entries.push({
-      name: 'textures/blocks/fire_1.png',
-      data: await renderLowFirePng(1),
-    });
+  // Low Fire
+  if (isOn('low_fire')) {
+    const s = m.low_fire.settings;
+    const h = Number(s.fireHeight || 35);
+    const soul = Boolean(s.hideOverlay);
+    enabledList.push(`Low Fire (${h}%)`);
+    entries.push({ name: 'textures/blocks/fire_0.png', data: await renderLowFirePng(0, h, soul) });
+    entries.push({ name: 'textures/blocks/fire_1.png', data: await renderLowFirePng(1, h, soul) });
   }
 
-  if (cfg.noPumpkinBlur) {
-    entries.push({
-      name: 'textures/misc/pumpkinblur.png',
-      data: await renderTransparentPng(16),
-    });
+  // No Pumpkin Blur
+  if (isOn('no_pumpkin')) {
+    enabledList.push('No Pumpkin Blur');
+    entries.push({ name: 'textures/misc/pumpkinblur.png', data: await renderTransparentPng(16) });
   }
 
-  if (cfg.clearHotbar) {
-    const slotBytes = await renderDarkHotbarSlot(false, cfg.crosshairColor);
+  // Glass Dark Hotbar
+  if (isOn('dark_hotbar')) {
+    const s = m.dark_hotbar.settings;
+    const borderCol = s.useThemeAccent ? accentHex : '#FFFFFF';
+    const op = Number(s.slotOpacity || 72);
+    enabledList.push(`Glass Hotbar (${op}%)`);
+    const slotBytes = await renderDarkHotbarSlot(false, borderCol, op);
     for (let i = 0; i <= 8; i++) {
       entries.push({ name: `textures/ui/hotbar_${i}.png`, data: slotBytes });
     }
     entries.push({
       name: 'textures/ui/selected_hotbar_slot.png',
-      data: await renderDarkHotbarSlot(true, cfg.crosshairColor),
+      data: await renderDarkHotbarSlot(true, borderCol, op),
     });
   }
 
-  if (cfg.fpsBoostParticles) {
-    const empty = await renderTransparentPng(8);
-    entries.push({ name: 'textures/environment/rain.png', data: empty });
-    entries.push({ name: 'textures/environment/snow.png', data: empty });
+  // FPS Boost weather removal
+  if (isOn('fps_boost')) {
+    const s = m.fps_boost.settings;
+    enabledList.push('FPS Boost');
+    if (s.noWeather !== false) {
+      const empty = await renderTransparentPng(8);
+      entries.push({ name: 'textures/environment/rain.png', data: empty });
+      entries.push({ name: 'textures/environment/snow.png', data: empty });
+    }
   }
 
-  // Real Bedrock Item Physics animation & animation controller
-  if (cfg.itemPhysics) {
-    const itemPhysicsAnim = {
-      format_version: '1.8.0',
-      animations: {
-        'animation.lunar.item_physics.ground': {
-          loop: true,
-          bones: {
-            root: {
-              position: [0, -0.22, 0],
-              rotation: [90, 'math.mod(query.entity_id * 37, 360)', 0],
-              scale: 0.92,
-            },
-          },
-        },
-        'animation.lunar.item_physics.air': {
-          loop: true,
-          bones: {
-            root: {
-              rotation: ['query.life_time * 180', 'query.life_time * 120', 0],
-              scale: 0.92,
-            },
-          },
-        },
-      },
-    };
+  // Clear Fog + Fullbright Fog Helper
+  if (isOn('no_fog') || isOn('fullbright')) {
+    const nf = m.no_fog?.settings || {};
+    if (isOn('no_fog')) enabledList.push('Clear Fog');
+    if (isOn('fullbright')) enabledList.push('Fullbright Helper');
+
+    if (nf.overworldFog !== false || isOn('fullbright')) {
+      entries.push({
+        name: 'fogs/default_fog_setting.json',
+        data: strToBytes(JSON.stringify(makeFogJson('minecraft:fog_default', 256, 512, '#cfd8e3'), null, 2)),
+      });
+    }
+    if (nf.waterFog !== false) {
+      entries.push({
+        name: 'fogs/ocean_fog_setting.json',
+        data: strToBytes(JSON.stringify(makeFogJson('minecraft:fog_ocean', 48, 220, '#1e4e6e'), null, 2)),
+      });
+    }
+    if (nf.lavaFog !== false) {
+      entries.push({
+        name: 'fogs/lava_fog_setting.json',
+        data: strToBytes(JSON.stringify(makeFogJson('minecraft:fog_lava', 18, 96, '#8f2d14'), null, 2)),
+      });
+    }
+    if (nf.snowFog !== false) {
+      entries.push({
+        name: 'fogs/powder_snow_fog_setting.json',
+        data: strToBytes(JSON.stringify(makeFogJson('minecraft:fog_powder_snow', 32, 160, '#e2e8f0'), null, 2)),
+      });
+    }
+  }
+
+  // Item Physics (Real Bedrock entity + animation + controller)
+  if (isOn('item_physics')) {
+    const s = m.item_physics.settings;
+    const rot = Number(s.rotationSpeed || 180);
+    const scale = Number(s.groundScale || 0.92);
+    const flat = s.flatDrop !== false;
+    enabledList.push(`Item Physics (${rot}°/s)`);
+
     entries.push({
-      name: 'animations/lunar_item_physics.animation.json',
-      data: strToBytes(JSON.stringify(itemPhysicsAnim, null, 2)),
+      name: 'animations/flarial_item_physics.animation.json',
+      data: strToBytes(
+        JSON.stringify(
+          {
+            format_version: '1.8.0',
+            animations: {
+              'animation.flarial.item_physics.ground': {
+                loop: true,
+                bones: {
+                  root: {
+                    position: [0, flat ? -0.22 : 0, 0],
+                    rotation: [flat ? 90 : 0, 'math.mod(query.entity_id * 37, 360)', 0],
+                    scale,
+                  },
+                },
+              },
+              'animation.flarial.item_physics.air': {
+                loop: true,
+                bones: {
+                  root: {
+                    rotation: [`query.life_time * ${rot}`, `query.life_time * ${Math.round(rot * 0.65)}`, 0],
+                    scale,
+                  },
+                },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      ),
     });
 
-    const itemPhysicsController = {
-      format_version: '1.10.0',
-      animation_controllers: {
-        'controller.animation.lunar.item_physics': {
-          initial_state: 'ground',
-          states: {
-            ground: {
-              animations: ['item_ground'],
-              transitions: [{ air: '!query.is_on_ground' }],
-            },
-            air: {
-              animations: ['item_air'],
-              transitions: [{ ground: 'query.is_on_ground' }],
+    entries.push({
+      name: 'animation_controllers/flarial_item_physics.animation_controllers.json',
+      data: strToBytes(
+        JSON.stringify(
+          {
+            format_version: '1.10.0',
+            animation_controllers: {
+              'controller.animation.flarial.item_physics': {
+                initial_state: 'ground',
+                states: {
+                  ground: {
+                    animations: ['item_ground'],
+                    transitions: [{ air: '!query.is_on_ground' }],
+                  },
+                  air: {
+                    animations: ['item_air'],
+                    transitions: [{ ground: 'query.is_on_ground' }],
+                  },
+                },
+              },
             },
           },
-        },
-      },
-    };
-    entries.push({
-      name: 'animation_controllers/lunar_item_physics.animation_controllers.json',
-      data: strToBytes(JSON.stringify(itemPhysicsController, null, 2)),
+          null,
+          2,
+        ),
+      ),
     });
 
-    const itemEntityDef = {
-      format_version: '1.10.0',
-      'minecraft:client_entity': {
-        description: {
-          identifier: 'minecraft:item',
-          materials: { default: 'entity_alphatest' },
-          animations: {
-            item_ground: 'animation.lunar.item_physics.ground',
-            item_air: 'animation.lunar.item_physics.air',
-            physics_ctrl: 'controller.animation.lunar.item_physics',
-          },
-          scripts: {
-            animate: ['physics_ctrl'],
-          },
-        },
-      },
-    };
     entries.push({
       name: 'entity/item.entity.json',
-      data: strToBytes(JSON.stringify(itemEntityDef, null, 2)),
+      data: strToBytes(
+        JSON.stringify(
+          {
+            format_version: '1.10.0',
+            'minecraft:client_entity': {
+              description: {
+                identifier: 'minecraft:item',
+                materials: { default: 'entity_alphatest' },
+                animations: {
+                  item_ground: 'animation.flarial.item_physics.ground',
+                  item_air: 'animation.flarial.item_physics.air',
+                  physics_ctrl: 'controller.animation.flarial.item_physics',
+                },
+                scripts: {
+                  animate: ['physics_ctrl'],
+                },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      ),
     });
   }
 
-  // Freelook HUD toggle & camera preset helper (pairs with F5 / floating Freelook button)
-  if (cfg.darkUiTheme || cfg.freelookHelper) {
-    const uiDefs = { ui_defs: ['ui/lunar_overlay_tweaks.json'] };
+  // JSON UI Minimalist tag + Freelook HUD helper
+  const showClientTag = isOn('no_hurt_cam') && m.no_hurt_cam.settings.showClientTag !== false;
+  const showFreelookHint = isOn('freelook') && m.freelook.settings.hudHint !== false;
+  if (showClientTag || showFreelookHint) {
+    if (showClientTag) enabledList.push('Flarial HUD Tag');
+    if (showFreelookHint) enabledList.push('Freelook HUD Hint');
+
     entries.push({
       name: 'ui/_ui_defs.json',
-      data: strToBytes(JSON.stringify(uiDefs, null, 2)),
+      data: strToBytes(JSON.stringify({ ui_defs: ['ui/flarial_tweaks.json'] }, null, 2)),
     });
 
+    const rgb = hexToRgbNorm(accentHex);
     const labels: Array<Record<string, unknown>> = [];
-    if (cfg.darkUiTheme) {
-      labels.push({
-        'lunar_client_tag@lunar_overlay.lunar_client_tag': {},
-      });
-    }
-    if (cfg.freelookHelper) {
-      labels.push({
-        'lunar_freelook_tag@lunar_overlay.lunar_freelook_tag': {},
-      });
-    }
+    if (showClientTag) labels.push({ 'flarial_tag@flarial_ui.flarial_tag': {} });
+    if (showFreelookHint) labels.push({ 'flarial_freelook@flarial_ui.flarial_freelook': {} });
 
-    const hudTweak = {
-      namespace: 'lunar_overlay',
-      lunar_client_tag: {
-        type: 'label',
-        text: cfg.packName || 'Lunar BE Client',
-        color: [0.22, 0.74, 0.97],
-        font_size: 'small',
-        shadow: true,
-        anchor_from: 'top_left',
-        anchor_to: 'top_left',
-        offset: [6, 4],
-      },
-      lunar_freelook_tag: {
-        type: 'label',
-        text: 'FREELOOK READY · F5 / CAM',
-        color: [0.29, 0.87, 0.5],
-        font_size: 'small',
-        shadow: true,
-        anchor_from: 'top_left',
-        anchor_to: 'top_left',
-        offset: [6, 15],
-      },
-    };
     entries.push({
-      name: 'ui/lunar_overlay_tweaks.json',
-      data: strToBytes(JSON.stringify(hudTweak, null, 2)),
+      name: 'ui/flarial_tweaks.json',
+      data: strToBytes(
+        JSON.stringify(
+          {
+            namespace: 'flarial_ui',
+            flarial_tag: {
+              type: 'label',
+              text: `${profile.packName || 'Flarial BE'} · ${profile.name}`,
+              color: rgb,
+              font_size: 'small',
+              shadow: true,
+              anchor_from: 'top_left',
+              anchor_to: 'top_left',
+              offset: [6, 4],
+            },
+            flarial_freelook: {
+              type: 'label',
+              text: 'FREELOOK READY · F5 / CAM',
+              color: [0.95, 0.95, 0.98],
+              font_size: 'small',
+              shadow: true,
+              anchor_from: 'top_left',
+              anchor_to: 'top_left',
+              offset: [6, showClientTag ? 15 : 4],
+            },
+          },
+          null,
+          2,
+        ),
+      ),
     });
+
     entries.push({
       name: 'ui/hud_screen.json',
       data: strToBytes(
@@ -466,19 +589,69 @@ export async function buildLunarMcpack(
   entries.push({
     name: 'README.txt',
     data: strToBytes(
-      `LunarCraft BE Client Pack\nGenerated for original Minecraft Bedrock Edition.\n\nIncluded Modules:\n- Crosshair: ${cfg.crosshairEnabled ? cfg.crosshairStyle : 'Off'}\n- Low Fire: ${cfg.lowFire ? 'On' : 'Off'}\n- No Pumpkin Blur: ${cfg.noPumpkinBlur ? 'On' : 'Off'}\n- Dark Hotbar: ${cfg.clearHotbar ? 'On' : 'Off'}\n- FPS Boost Particles: ${cfg.fpsBoostParticles ? 'On' : 'Off'}\n- Item Physics (flat ground drop animations): ${cfg.itemPhysics ? 'On' : 'Off'}\n- Freelook Helper HUD: ${cfg.freelookHelper ? 'On' : 'Off'}\n\nInstall on Android/iOS:\n1. Open this .mcpack file directly with Minecraft.\n2. Go to Settings -> Global Resources -> Activate "${cfg.packName}".\n3. For Item Physics in worlds, ensure no higher-priority pack overrides entity/item.entity.json.\n`,
+      `Flarial BE Client Pack (${profile.name})\nGenerated for original Minecraft Bedrock Edition.\n\nIncluded Modules (${enabledList.length}):\n${enabledList.map((x) => `- ${x}`).join('\n')}\n\nHow to Install:\n1. Open this .mcpack file directly with Minecraft Bedrock.\n2. Settings -> Global Resources -> Activate "${profile.packName}".\n3. Put it at the top of your active packs so Item Physics & Crosshair apply.\n`,
     ),
   });
 
-  const safeSlug =
-    (cfg.packName || 'lunar-be-client')
+  const slug =
+    (profile.packName || 'flarial-be-pack')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'lunar-be-client';
+      .replace(/^-|-$/g, '') || 'flarial-be-pack';
 
   return {
     blob: createZipBlob(entries),
-    filename: `${safeSlug}.mcpack`,
+    filename: `${slug}.mcpack`,
     fileCount: entries.length,
+    enabledList,
+  };
+}
+
+export async function buildScriptsBehaviorPack(
+  selectedScripts: ScriptTemplate[],
+  packName: string,
+  accentHex: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const entries: ZipEntry[] = [];
+  const manifest = {
+    format_version: 2,
+    header: {
+      name: `${packName} Scripts BP`,
+      description: `Bedrock Script API utilities inspired by flarialmc/scripts (${selectedScripts.map((s) => s.name).join(', ')})`,
+      uuid: makeUuid(),
+      version: [1, 0, 0],
+      min_engine_version: [1, 20, 80],
+    },
+    modules: [
+      {
+        type: 'script',
+        language: 'javascript',
+        uuid: makeUuid(),
+        entry: 'scripts/main.js',
+        version: [1, 0, 0],
+      },
+    ],
+    dependencies: [
+      {
+        module_name: '@minecraft/server',
+        version: '1.11.0',
+      },
+    ],
+  };
+
+  const mergedCode = [
+    `// Generated by Flarial BE Studio — ${selectedScripts.length} script modules`,
+    `// Enable Beta APIs in World Settings before activating.`,
+    '',
+    ...selectedScripts.map((s) => `// === ${s.name} ===\n${s.code}\n`),
+  ].join('\n');
+
+  entries.push({ name: 'manifest.json', data: strToBytes(JSON.stringify(manifest, null, 2)) });
+  entries.push({ name: 'pack_icon.png', data: await renderFlarialPackIcon(accentHex) });
+  entries.push({ name: 'scripts/main.js', data: strToBytes(mergedCode) });
+
+  return {
+    blob: createZipBlob(entries),
+    filename: 'flarial-be-scripts.mcpack',
   };
 }

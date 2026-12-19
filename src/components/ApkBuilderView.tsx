@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, Copy, Download, Smartphone } from 'lucide-react';
-import { PWAInstallButton } from './PWAInstallButton';
+import { Check, Copy, Download, Github, Layers, Smartphone } from 'lucide-react';
 
-const WORKFLOW_YAML = `name: Build Lunar BE Overlay APK
+interface ApkBuilderViewProps {
+  accent: string;
+}
+
+const WORKFLOW_YML = `name: Build Flarial BE Overlay APK
 
 on:
   push:
@@ -13,114 +16,150 @@ jobs:
   build-overlay-apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
+
       - name: Compile Native Android Overlay APK
         working-directory: android-overlay
         run: gradle assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload Downloadable APK
+        uses: actions/upload-artifact@v4
         with:
-          name: LunarBE-Overlay-Client
+          name: FlarialBE-Overlay-Client
           path: android-overlay/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 `;
 
-export const ApkBuilderView: React.FC = () => {
+export const ApkBuilderView: React.FC<ApkBuilderViewProps> = ({ accent }) => {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(WORKFLOW_YAML);
+      await navigator.clipboard.writeText(WORKFLOW_YML);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      setTimeout(() => setCopied(false), 1600);
     } catch {
-      // Clipboard blocked fallback
+      setCopied(false);
     }
   };
 
-  const handleDownloadYaml = () => {
-    const blob = new Blob([WORKFLOW_YAML], { type: 'text/yaml' });
+  const handleDownloadWorkflow = () => {
+    const blob = new Blob([WORKFLOW_YML], { type: 'text/yaml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = 'build-apk.yml';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   return (
-    <div className="space-y-6 pb-8">
-      <div>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-          Build Floating Overlay APK (No USB)
-        </h1>
-        <p className="mt-1.5 text-sm text-slate-400 max-w-2xl leading-relaxed">
-          A real native Android Kotlin project lives in <span className="font-mono text-sky-300">android-overlay/</span> using <span className="font-mono text-slate-200">SYSTEM_ALERT_WINDOW</span> so it draws directly on top of <strong>original Minecraft Bedrock Edition</strong> with zero npm or esbuild conflicts.
+    <div className="space-y-5">
+      <div className="fl-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5">
+            <Smartphone className="h-5 w-5" style={{ color: accent }} />
+            <h1 className="font-display text-2xl font-bold text-white">
+              Native Android ClickGUI APK
+            </h1>
+          </div>
+          <p className="text-sm text-zinc-400">
+            Compiles <span className="font-mono text-zinc-200">android-overlay/</span> directly with Gradle 8.7 in GitHub Actions — zero USB, zero PC, zero <span className="font-mono text-zinc-200">npm</span> errors.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleDownloadWorkflow}
+          className="fl-btn-accent inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold min-h-[42px] shrink-0"
+        >
+          <Download className="h-4 w-4" />
+          Download build-apk.yml
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        {[
+          {
+            title: 'In-Game Floating ClickGUI',
+            desc: 'Draggable Flarial emblem floats on top of original Minecraft Bedrock (com.mojang.minecraftpe). Tap it anytime to open the compact mod menu.',
+          },
+          {
+            title: 'Live Modules Inside APK',
+            desc: 'Toggle CPS Counter, Clock, Keystrokes (W/A/S/D), Freelook Button, Zoom Button, Item Physics chip, Fullbright chip & Crosshair right over the game.',
+          },
+          {
+            title: 'On-Screen Theme Picker',
+            desc: 'Switch accent colors (Crimson, Cyan, Purple, Emerald, Amber) and adjust overlay scale/opacity without leaving Minecraft.',
+          },
+        ].map((item) => (
+          <div key={item.title} className="fl-card rounded-2xl p-4 space-y-2">
+            <Layers className="h-4.5 w-4.5" style={{ color: accent }} />
+            <h2 className="text-sm font-bold text-white">{item.title}</h2>
+            <p className="text-xs text-zinc-400 leading-relaxed">{item.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="fl-card rounded-2xl p-5 space-y-3">
+        <div className="flex items-center gap-2 text-sm font-bold text-white">
+          <Github className="h-4 w-4" style={{ color: accent }} />
+          Build on Your Phone in 3 Steps
+        </div>
+        <ol className="text-xs sm:text-sm text-zinc-300 space-y-2 list-decimal list-inside leading-relaxed">
+          <li>Push or sync this project to your GitHub repository.</li>
+          <li>
+            Open your repo on mobile → <strong>Actions</strong> tab →{' '}
+            <strong>Build Flarial BE Overlay APK</strong> (takes ~1–2 minutes).
+          </li>
+          <li>
+            Scroll down to <strong>Artifacts</strong> → tap{' '}
+            <strong>FlarialBE-Overlay-Client</strong> to download and install{' '}
+            <span className="font-mono text-zinc-200">app-debug.apk</span>.
+          </li>
+        </ol>
+        <p className="text-xs text-amber-200/85 bg-amber-500/10 border border-amber-500/25 rounded-xl p-3">
+          Honest note: This native overlay draws a real ClickGUI HUD on top of original Minecraft Bedrock without root or game injection. Pair it with the downloaded <strong>.mcpack</strong> from the Modules tab for in-game Item Physics, Clear Fog, Low Fire, and custom crosshair textures.
         </p>
       </div>
 
-      {/* Included Features */}
-      <section className="rounded-2xl border border-emerald-400/25 bg-[#0F1B17] p-5 sm:p-6 space-y-3">
-        <div className="flex items-center gap-2.5 text-emerald-300 font-display font-bold text-base">
-          <Smartphone className="h-5 w-5" />
-          <span>Included in LunarBE-Overlay-Client.apk</span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs sm:text-sm text-slate-200">
-          {[
-            'One-tap launch for original Minecraft (com.mojang.minecraftpe)',
-            'Draggable floating Lunar HUD bar (CPS Counter + Clock + Item Physics badge)',
-            'Floating Freelook quick-toggle button on top of the game screen',
-            'Pass-through Custom Crosshair (Cross / Dot / Circle) that never blocks touches',
-          ].map((line) => (
-            <div key={line} className="flex items-start gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-              <span>{line}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Step-by-step Mobile GitHub Flow */}
-      <section className="rounded-2xl border border-white/10 bg-[#10141C] p-5 sm:p-6 space-y-4">
-        <h2 className="font-display text-lg font-bold text-white">Download the APK Right From Your Phone</h2>
-        <ol className="space-y-2.5 text-sm text-slate-300 list-decimal list-inside leading-relaxed">
-          <li>Push/sync this project to GitHub using the GitHub panel.</li>
-          <li>Open your repository on your phone browser → tap the <strong className="text-white">Actions</strong> tab.</li>
-          <li>Wait ~1–2 minutes for <span className="font-mono text-sky-300">Build Lunar BE Overlay APK</span> to finish.</li>
-          <li>Scroll to <strong className="text-white">Artifacts</strong> and tap <span className="font-mono text-emerald-300">LunarBE-Overlay-Client</span> to download <span className="font-mono">app-debug.apk</span>.</li>
-          <li>Install it, allow <strong>Display over other apps</strong>, then tap <strong>Launch Minecraft + Overlay</strong>.</li>
-        </ol>
-
-        <div className="pt-2 flex flex-wrap items-center gap-2">
+      <div className="fl-card rounded-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-white/8 bg-white/[0.02]">
+          <span className="font-mono text-xs text-zinc-300">.github/workflows/build-apk.yml</span>
           <button
             type="button"
-            onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/10 min-h-[42px]"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/10"
           >
-            {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-            <span>{copied ? 'Copied' : 'Copy Workflow'}</span>
+            {copied ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-400" /> Copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" /> Copy
+              </>
+            )}
           </button>
-          <button
-            type="button"
-            onClick={handleDownloadYaml}
-            className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/10 min-h-[42px]"
-          >
-            <Download className="h-4 w-4" />
-            <span>Download build-apk.yml</span>
-          </button>
-          <PWAInstallButton variant="subtle" label="Install Launcher App" />
         </div>
-
-        <pre className="overflow-x-auto rounded-xl border border-white/8 bg-[#090B10] p-4 text-xs font-mono text-slate-300 leading-relaxed text-left">
-          {WORKFLOW_YAML}
+        <pre className="p-4 text-[11px] leading-relaxed font-mono text-zinc-300 overflow-x-auto bg-[#0b090b]">
+          <code>{WORKFLOW_YML}</code>
         </pre>
-      </section>
+      </div>
     </div>
   );
 };

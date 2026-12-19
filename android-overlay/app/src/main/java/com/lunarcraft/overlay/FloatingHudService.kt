@@ -24,6 +24,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -33,15 +34,30 @@ class FloatingHudService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var hudView: LinearLayout? = null
-    private var freelookBtnView: TextView? = null
+    private var clickGuiBtnView: TextView? = null
+    private var clickGuiPanelView: LinearLayout? = null
+    private var keystrokesView: LinearLayout? = null
+    private var quickBtnsView: LinearLayout? = null
     private var crosshairView: CrosshairView? = null
+
     private val handler = Handler(Looper.getMainLooper())
     private val clickTimes = ArrayList<Long>()
     private var hudText: TextView? = null
+
+    private var showCrosshair = true
     private var showCps = true
     private var showClock = true
+    private var showKeystrokes = true
+    private var showFreelook = true
+    private var showZoom = true
     private var showItemPhysics = true
+    private var showFullbright = true
+    private var crosshairStyle = "cross"
+    private var accentHex = "#FF2E4C"
+
     private var freelookActive = false
+    private var zoomActive = false
+    private var menuOpen = false
 
     private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
 
@@ -50,11 +66,14 @@ class FloatingHudService : Service() {
             val now = SystemClock.elapsedRealtime()
             clickTimes.removeAll { now - it > 1000L }
             val parts = ArrayList<String>()
+            parts.add("FLARIAL")
             if (showCps) parts.add("${clickTimes.size} CPS")
             if (showClock) parts.add(timeFormat.format(Date()))
-            if (showItemPhysics) parts.add("ItemPhysics")
+            if (showItemPhysics) parts.add("ItemPhys")
+            if (showFullbright) parts.add("FB")
             if (freelookActive) parts.add("FREELOOK")
-            hudText?.text = if (parts.isEmpty()) "Lunar BE" else parts.joinToString(" · ")
+            if (zoomActive) parts.add("ZOOM")
+            hudText?.text = parts.joinToString(" · ")
             handler.postDelayed(this, 120L)
         }
     }
@@ -66,27 +85,31 @@ class FloatingHudService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val showCrosshair = intent?.getBooleanExtra("crosshair", true) ?: true
+        showCrosshair = intent?.getBooleanExtra("crosshair", true) ?: true
         showCps = intent?.getBooleanExtra("cps", true) ?: true
         showClock = intent?.getBooleanExtra("clock", true) ?: true
-        val showFreelook = intent?.getBooleanExtra("freelook", true) ?: true
+        showKeystrokes = intent?.getBooleanExtra("keystrokes", true) ?: true
+        showFreelook = intent?.getBooleanExtra("freelook", true) ?: true
+        showZoom = intent?.getBooleanExtra("zoom", true) ?: true
         showItemPhysics = intent?.getBooleanExtra("itemPhysics", true) ?: true
-        val style = intent?.getStringExtra("style") ?: "cross"
+        showFullbright = intent?.getBooleanExtra("fullbright", true) ?: true
+        crosshairStyle = intent?.getStringExtra("style") ?: "cross"
+        accentHex = intent?.getStringExtra("accent") ?: "#FF2E4C"
 
-        removeViews()
-        if (showCps || showClock || showItemPhysics) {
-            addFloatingHudBar()
-        }
-        if (showFreelook) {
-            addFreelookButton()
-        }
-        if (showCrosshair) {
-            addCrosshairOverlay(style)
-        }
-
+        rebuildOverlays()
         handler.removeCallbacks(updateRunnable)
         handler.post(updateRunnable)
         return START_STICKY
+    }
+
+    private fun rebuildOverlays() {
+        removeViews()
+        addFloatingHudBar()
+        addClickGuiButton()
+        if (showKeystrokes) addKeystrokesOverlay()
+        if (showFreelook || showZoom) addQuickButtons()
+        if (showCrosshair) addCrosshairOverlay(crosshairStyle)
+        if (menuOpen) addClickGuiPanel()
     }
 
     override fun onDestroy() {
@@ -98,15 +121,14 @@ class FloatingHudService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startForegroundSafe() {
-        val channelId = "lunar_be_overlay"
+        val channelId = "flarial_be_overlay"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "Lunar BE Floating Overlay",
+                "Flarial BE ClickGUI Overlay",
                 NotificationManager.IMPORTANCE_LOW
             )
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -117,7 +139,7 @@ class FloatingHudService : Service() {
         }
 
         val notification = builder
-            .setContentTitle("Lunar BE Client Overlay")
+            .setContentTitle("Flarial BE ClickGUI Active")
             .setContentText("Running on top of original Minecraft Bedrock Edition")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)
@@ -147,18 +169,24 @@ class FloatingHudService : Service() {
         }
     }
 
+    private fun makeAccentColor(): Int = try {
+        Color.parseColor(accentHex)
+    } catch (_: Exception) {
+        Color.parseColor("#FF2E4C")
+    }
+
     private fun addFloatingHudBar() {
+        val accent = makeAccentColor()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             getOverlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(12)
-            y = dp(48)
+            y = dp(40)
         }
 
         val bar = LinearLayout(this).apply {
@@ -166,30 +194,21 @@ class FloatingHudService : Service() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(6), dp(10), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#CC090B10"))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                setColor(Color.parseColor("#D90E0B0E"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), accent)
             }
         }
 
         hudText = TextView(this).apply {
-            text = "0 CPS"
+            text = "FLARIAL · 0 CPS"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setPadding(0, 0, dp(10), 0)
-        }
-
-        val closeBtn = TextView(this).apply {
-            text = "✕"
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(6), dp(2), dp(2), dp(2))
-            setOnClickListener { stopSelf() }
+            setPadding(0, 0, dp(8), 0)
         }
 
         bar.addView(hudText)
-        bar.addView(closeBtn)
 
         var initX = 0
         var initY = 0
@@ -200,26 +219,19 @@ class FloatingHudService : Service() {
         bar.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    initX = params.x
-                    initY = params.y
-                    touchX = event.rawX
-                    touchY = event.rawY
-                    moved = false
-                    true
+                    initX = params.x; initY = params.y
+                    touchX = event.rawX; touchY = event.rawY
+                    moved = false; true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
                     if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true
-                    params.x = initX + dx
-                    params.y = initY + dy
-                    windowManager.updateViewLayout(bar, params)
-                    true
+                    params.x = initX + dx; params.y = initY + dy
+                    windowManager.updateViewLayout(bar, params); true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        clickTimes.add(SystemClock.elapsedRealtime())
-                    }
+                    if (!moved) clickTimes.add(SystemClock.elapsedRealtime())
                     true
                 }
                 else -> false
@@ -230,30 +242,31 @@ class FloatingHudService : Service() {
         windowManager.addView(bar, params)
     }
 
-    private fun addFreelookButton() {
+    private fun addClickGuiButton() {
+        val accent = makeAccentColor()
+        val size = dp(42)
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            size,
+            size,
             getOverlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END
-            x = dp(12)
-            y = 0
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(14)
+            y = dp(40)
         }
 
         val btn = TextView(this).apply {
-            text = "FREELOOK"
-            setTextColor(Color.parseColor("#E2E8F0"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            text = "F"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#CC090B10"))
+                setColor(if (menuOpen) accent else Color.parseColor("#E6171316"))
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#66FFFFFF"))
+                setStroke(dp(2), accent)
             }
         }
 
@@ -266,38 +279,25 @@ class FloatingHudService : Service() {
         btn.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    initX = params.x
-                    initY = params.y
-                    touchX = event.rawX
-                    touchY = event.rawY
-                    moved = false
-                    true
+                    initX = params.x; initY = params.y
+                    touchX = event.rawX; touchY = event.rawY
+                    moved = false; true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (touchX - event.rawX).toInt()
                     val dy = (event.rawY - touchY).toInt()
                     if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true
-                    params.x = initX + dx
-                    params.y = initY + dy
-                    windowManager.updateViewLayout(btn, params)
-                    true
+                    params.x = initX + dx; params.y = initY + dy
+                    windowManager.updateViewLayout(btn, params); true
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        freelookActive = !freelookActive
-                        btn.text = if (freelookActive) "FREELOOK ON" else "FREELOOK"
-                        btn.setTextColor(
-                            if (freelookActive) Color.parseColor("#86EFAC") else Color.parseColor("#E2E8F0")
-                        )
+                        menuOpen = !menuOpen
+                        if (menuOpen) addClickGuiPanel() else removeClickGuiPanel()
                         btn.background = GradientDrawable().apply {
-                            setColor(
-                                if (freelookActive) Color.parseColor("#CC052E16") else Color.parseColor("#CC090B10")
-                            )
+                            setColor(if (menuOpen) accent else Color.parseColor("#E6171316"))
                             cornerRadius = dp(12).toFloat()
-                            setStroke(
-                                dp(1),
-                                if (freelookActive) Color.parseColor("#22C55E") else Color.parseColor("#66FFFFFF")
-                            )
+                            setStroke(dp(2), accent)
                         }
                     }
                     true
@@ -306,8 +306,212 @@ class FloatingHudService : Service() {
             }
         }
 
-        freelookBtnView = btn
+        clickGuiBtnView = btn
         windowManager.addView(btn, params)
+    }
+
+    private fun addClickGuiPanel() {
+        removeClickGuiPanel()
+        val accent = makeAccentColor()
+        val params = WindowManager.LayoutParams(
+            dp(236),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            getOverlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F0161215"))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), accent)
+            }
+        }
+
+        val header = TextView(this).apply {
+            text = "FLARIAL BE · ClickGUI"
+            setTextColor(accent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(8))
+        }
+        panel.addView(header)
+
+        fun addMiniToggle(label: String, checked: Boolean, onFlip: (Boolean) -> Unit) {
+            val sw = Switch(this).apply {
+                text = label
+                isChecked = checked
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, dp(4), 0, dp(4))
+                setOnCheckedChangeListener { _, isChecked ->
+                    onFlip(isChecked)
+                    rebuildOverlays()
+                }
+            }
+            panel.addView(sw)
+        }
+
+        addMiniToggle("Crosshair", showCrosshair) { showCrosshair = it }
+        addMiniToggle("CPS Counter", showCps) { showCps = it }
+        addMiniToggle("Keystrokes", showKeystrokes) { showKeystrokes = it }
+        addMiniToggle("Freelook Btn", showFreelook) { showFreelook = it }
+        addMiniToggle("Zoom Btn", showZoom) { showZoom = it }
+        addMiniToggle("Item Physics", showItemPhysics) { showItemPhysics = it }
+        addMiniToggle("Fullbright", showFullbright) { showFullbright = it }
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        }
+
+        val hideMenu = TextView(this).apply {
+            text = "HIDE"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply {
+                setColor(accent)
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                menuOpen = false
+                rebuildOverlays()
+            }
+        }
+
+        val exitOverlay = TextView(this).apply {
+            text = "STOP"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#A1A1AA"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener { stopSelf() }
+        }
+
+        actions.addView(hideMenu)
+        actions.addView(exitOverlay)
+        panel.addView(actions)
+
+        clickGuiPanelView = panel
+        windowManager.addView(panel, params)
+    }
+
+    private fun addKeystrokesOverlay() {
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            getOverlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            x = dp(14)
+            y = dp(76)
+        }
+
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        fun keyCap(label: String): TextView = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            }
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#A60E0B0E"))
+                cornerRadius = dp(6).toFloat()
+                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+            }
+            setOnClickListener { clickTimes.add(SystemClock.elapsedRealtime()) }
+        }
+
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(keyCap("A"))
+            addView(keyCap("S"))
+            addView(keyCap("D"))
+        }
+
+        wrap.addView(keyCap("W"))
+        wrap.addView(bottomRow)
+
+        keystrokesView = wrap
+        windowManager.addView(wrap, params)
+    }
+
+    private fun addQuickButtons() {
+        val accent = makeAccentColor()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            getOverlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            x = dp(12)
+            y = dp(24)
+        }
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+        }
+
+        fun pillBtn(label: String, active: Boolean, onTap: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+            background = GradientDrawable().apply {
+                setColor(if (active) accent else Color.parseColor("#CC0E0B0E"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), if (active) accent else Color.parseColor("#44FFFFFF"))
+            }
+            setOnClickListener { onTap() }
+        }
+
+        if (showFreelook) {
+            col.addView(
+                pillBtn(if (freelookActive) "FREELOOK ON" else "FREELOOK", freelookActive) {
+                    freelookActive = !freelookActive
+                    rebuildOverlays()
+                }
+            )
+        }
+
+        if (showZoom) {
+            col.addView(
+                pillBtn(if (zoomActive) "ZOOM ON" else "ZOOM", zoomActive) {
+                    zoomActive = !zoomActive
+                    rebuildOverlays()
+                }
+            )
+        }
+
+        quickBtnsView = col
+        windowManager.addView(col, params)
     }
 
     private fun addCrosshairOverlay(style: String) {
@@ -320,38 +524,38 @@ class FloatingHudService : Service() {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.CENTER
-        }
+        ).apply { gravity = Gravity.CENTER }
 
-        val view = CrosshairView(this, style)
+        val view = CrosshairView(this, style, makeAccentColor())
         crosshairView = view
         windowManager.addView(view, params)
     }
 
+    private fun removeClickGuiPanel() {
+        clickGuiPanelView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
+        clickGuiPanelView = null
+    }
+
     private fun removeViews() {
-        hudView?.let {
-            try { windowManager.removeView(it) } catch (_: Exception) {}
+        removeClickGuiPanel()
+        listOf(hudView, clickGuiBtnView, keystrokesView, quickBtnsView, crosshairView).forEach { v ->
+            v?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         }
         hudView = null
-        freelookBtnView?.let {
-            try { windowManager.removeView(it) } catch (_: Exception) {}
-        }
-        freelookBtnView = null
-        crosshairView?.let {
-            try { windowManager.removeView(it) } catch (_: Exception) {}
-        }
+        clickGuiBtnView = null
+        keystrokesView = null
+        quickBtnsView = null
         crosshairView = null
     }
 
-    private class CrosshairView(context: Context, private val style: String) : View(context) {
+    private class CrosshairView(context: Context, private val style: String, accentColor: Int) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#38BDF8")
+            color = accentColor
             strokeWidth = 4f
             style = Paint.Style.STROKE
         }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#38BDF8")
+            color = accentColor
             style = Paint.Style.FILL
         }
 
@@ -362,12 +566,16 @@ class FloatingHudService : Service() {
             when (style) {
                 "dot" -> canvas.drawCircle(cx, cy, 4f, fillPaint)
                 "circle" -> {
-                    canvas.drawCircle(cx, cy, 14f, paint)
+                    canvas.drawCircle(cx, cy, 13f, paint)
                     canvas.drawCircle(cx, cy, 2.5f, fillPaint)
                 }
+                "tshape" -> {
+                    canvas.drawLine(cx - 13f, cy, cx + 13f, cy, paint)
+                    canvas.drawLine(cx, cy, cx, cy + 13f, paint)
+                }
                 else -> {
-                    canvas.drawLine(cx - 14f, cy, cx + 14f, cy, paint)
-                    canvas.drawLine(cx, cy - 14f, cx, cy + 14f, paint)
+                    canvas.drawLine(cx - 13f, cy, cx + 13f, cy, paint)
+                    canvas.drawLine(cx, cy - 13f, cx, cy + 13f, paint)
                 }
             }
         }

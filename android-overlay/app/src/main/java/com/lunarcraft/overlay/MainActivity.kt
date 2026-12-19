@@ -24,14 +24,27 @@ class MainActivity : Activity() {
     private var crosshairEnabled = true
     private var cpsEnabled = true
     private var clockEnabled = true
+    private var keystrokesEnabled = true
     private var freelookEnabled = true
-    private var itemPhysicsBadgeEnabled = true
+    private var zoomEnabled = true
+    private var itemPhysicsEnabled = true
+    private var fullbrightEnabled = true
     private var crosshairStyle = "cross"
+    private var accentHex = "#FF2E4C"
     private var overlayRunning = false
 
     private lateinit var statusText: TextView
     private lateinit var toggleOverlayBtn: Button
     private lateinit var styleBtn: Button
+    private lateinit var colorBtn: Button
+
+    private val accentChoices = listOf(
+        "#FF2E4C" to "Flarial Crimson",
+        "#22D3EE" to "Glacier Cyan",
+        "#A855F7" to "Amethyst Pulse",
+        "#10B981" to "Emerald Viper",
+        "#F59E0B" to "Solar Amber"
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,16 +57,20 @@ class MainActivity : Activity() {
             ).toInt()
         }
 
-        val prefs = getSharedPreferences("lunar_overlay", MODE_PRIVATE)
+        val prefs = getSharedPreferences("flarial_overlay", MODE_PRIVATE)
         crosshairEnabled = prefs.getBoolean("crosshair", true)
         cpsEnabled = prefs.getBoolean("cps", true)
         clockEnabled = prefs.getBoolean("clock", true)
+        keystrokesEnabled = prefs.getBoolean("keystrokes", true)
         freelookEnabled = prefs.getBoolean("freelook", true)
-        itemPhysicsBadgeEnabled = prefs.getBoolean("itemPhysics", true)
+        zoomEnabled = prefs.getBoolean("zoom", true)
+        itemPhysicsEnabled = prefs.getBoolean("itemPhysics", true)
+        fullbrightEnabled = prefs.getBoolean("fullbright", true)
         crosshairStyle = prefs.getString("style", "cross") ?: "cross"
+        accentHex = prefs.getString("accent", "#FF2E4C") ?: "#FF2E4C"
 
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#090B10"))
+            setBackgroundColor(Color.parseColor("#0E0B0E"))
             isFillViewport = true
         }
 
@@ -64,27 +81,27 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "Lunar BE Client"
+            text = "Flarial BE Client"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Floating overlay drawn on top of original Minecraft Bedrock Edition"
-            setTextColor(Color.parseColor("#38BDF8"))
+            text = "Floating ClickGUI overlay on top of original Minecraft Bedrock Edition"
+            setTextColor(Color.parseColor(accentHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, dp(22))
+            setPadding(0, dp(6), 0, dp(20))
         }
 
         fun makeCard(): LinearLayout {
             return LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#10141C"))
+                    setColor(Color.parseColor("#171316"))
                     cornerRadius = dp(18).toFloat()
-                    setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#1FFFFFFF"))
                 }
                 setPadding(dp(18), dp(18), dp(18), dp(18))
                 layoutParams = LinearLayout.LayoutParams(
@@ -98,19 +115,19 @@ class MainActivity : Activity() {
 
         val launchCard = makeCard()
         statusText = TextView(this).apply {
-            text = if (canDrawOverlays()) "Overlay permission: Enabled" else "Overlay permission: Required"
+            text = if (canDrawOverlays()) "Overlay permission: Ready" else "Overlay permission: Required"
             setTextColor(if (canDrawOverlays()) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, 0, 0, dp(14))
         }
 
         val launchMcBtn = Button(this).apply {
-            text = "Launch Minecraft + Overlay"
-            setTextColor(Color.parseColor("#052E16"))
+            text = "Launch Minecraft + ClickGUI"
+            setTextColor(Color.WHITE)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAllCaps = false
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#22C55E"))
+                setColor(Color.parseColor(accentHex))
                 cornerRadius = dp(14).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
@@ -127,14 +144,14 @@ class MainActivity : Activity() {
         }
 
         toggleOverlayBtn = Button(this).apply {
-            text = "Start Floating Overlay"
-            setTextColor(Color.parseColor("#E0F2FE"))
+            text = "Start Floating ClickGUI"
+            setTextColor(Color.parseColor("#F4F4F5"))
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAllCaps = false
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#17253D"))
+                setColor(Color.parseColor("#221C21"))
                 cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.parseColor("#38BDF8"))
+                setStroke(dp(1), Color.parseColor(accentHex))
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -156,7 +173,7 @@ class MainActivity : Activity() {
 
         val modsCard = makeCard()
         val modsTitle = TextView(this).apply {
-            text = "Overlay Modules"
+            text = "Default ClickGUI Modules"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -168,9 +185,9 @@ class MainActivity : Activity() {
             val sw = Switch(this).apply {
                 text = label
                 isChecked = initial
-                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextColor(Color.parseColor("#E4E4E7"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setPadding(0, dp(10), 0, dp(10))
+                setPadding(0, dp(9), 0, dp(9))
                 setOnCheckedChangeListener { _, isChecked ->
                     onChanged(isChecked)
                     savePrefs()
@@ -183,28 +200,30 @@ class MainActivity : Activity() {
         addToggle("Pass-Through Crosshair", crosshairEnabled) { crosshairEnabled = it }
         addToggle("CPS Tap Counter", cpsEnabled) { cpsEnabled = it }
         addToggle("Floating Clock", clockEnabled) { clockEnabled = it }
-        addToggle("Freelook Quick-Toggle Button", freelookEnabled) { freelookEnabled = it }
-        addToggle("Item Physics Indicator Chip", itemPhysicsBadgeEnabled) { itemPhysicsBadgeEnabled = it }
+        addToggle("Touch Keystrokes (WASD)", keystrokesEnabled) { keystrokesEnabled = it }
+        addToggle("Freelook Quick Button", freelookEnabled) { freelookEnabled = it }
+        addToggle("Zoom Quick Button", zoomEnabled) { zoomEnabled = it }
+        addToggle("Item Physics Chip", itemPhysicsEnabled) { itemPhysicsEnabled = it }
+        addToggle("Fullbright Chip", fullbrightEnabled) { fullbrightEnabled = it }
 
         styleBtn = Button(this).apply {
             text = "Crosshair style: $crosshairStyle"
             setTextColor(Color.WHITE)
             isAllCaps = false
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#181E2B"))
+                setColor(Color.parseColor("#221C21"))
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                setStroke(dp(1), Color.parseColor("#26FFFFFF"))
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(46)
-            ).apply {
-                topMargin = dp(12)
-            }
+                dp(44)
+            ).apply { topMargin = dp(12) }
             setOnClickListener {
                 crosshairStyle = when (crosshairStyle) {
                     "cross" -> "dot"
                     "dot" -> "circle"
+                    "circle" -> "tshape"
                     else -> "cross"
                 }
                 text = "Crosshair style: $crosshairStyle"
@@ -212,11 +231,47 @@ class MainActivity : Activity() {
                 if (overlayRunning) startOverlayService()
             }
         }
+
+        val currentLabel = accentChoices.firstOrNull { it.first == accentHex }?.second ?: "Flarial Crimson"
+        colorBtn = Button(this).apply {
+            text = "Accent theme: $currentLabel"
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#221C21"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor(accentHex))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(44)
+            ).apply { topMargin = dp(8) }
+            setOnClickListener {
+                val idx = accentChoices.indexOfFirst { it.first == accentHex }
+                val next = accentChoices[(idx + 1) % accentChoices.size]
+                accentHex = next.first
+                text = "Accent theme: ${next.second}"
+                subtitle.setTextColor(Color.parseColor(accentHex))
+                launchMcBtn.background = GradientDrawable().apply {
+                    setColor(Color.parseColor(accentHex))
+                    cornerRadius = dp(14).toFloat()
+                }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#221C21"))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.parseColor(accentHex))
+                }
+                savePrefs()
+                if (overlayRunning) startOverlayService()
+            }
+        }
+
         modsCard.addView(styleBtn)
+        modsCard.addView(colorBtn)
 
         val hint = TextView(this).apply {
-            text = "Note: This client sits on top of original Minecraft (com.mojang.minecraftpe) without replacing the game. Pair with the Lunar BE .mcpack for flat Item Physics drops, Low Fire, and custom crosshair."
-            setTextColor(Color.parseColor("#94A3B8"))
+            text = "Tap the floating 'F' button inside Minecraft Bedrock to open the live ClickGUI menu anytime. Pair with your exported .mcpack for flat Item Physics, Clear Fog, Low Fire & custom crosshair textures."
+            setTextColor(Color.parseColor("#A1A1AA"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(4), dp(8), dp(8))
@@ -234,18 +289,22 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         val ok = canDrawOverlays()
-        statusText.text = if (ok) "Overlay permission: Enabled" else "Overlay permission: Tap launch to enable"
+        statusText.text = if (ok) "Overlay permission: Ready" else "Overlay permission: Tap launch to enable"
         statusText.setTextColor(if (ok) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"))
     }
 
     private fun savePrefs() {
-        getSharedPreferences("lunar_overlay", MODE_PRIVATE).edit()
+        getSharedPreferences("flarial_overlay", MODE_PRIVATE).edit()
             .putBoolean("crosshair", crosshairEnabled)
             .putBoolean("cps", cpsEnabled)
             .putBoolean("clock", clockEnabled)
+            .putBoolean("keystrokes", keystrokesEnabled)
             .putBoolean("freelook", freelookEnabled)
-            .putBoolean("itemPhysics", itemPhysicsBadgeEnabled)
+            .putBoolean("zoom", zoomEnabled)
+            .putBoolean("itemPhysics", itemPhysicsEnabled)
+            .putBoolean("fullbright", fullbrightEnabled)
             .putString("style", crosshairStyle)
+            .putString("accent", accentHex)
             .apply()
     }
 
@@ -255,7 +314,7 @@ class MainActivity : Activity() {
 
     private fun ensureOverlayPermission(): Boolean {
         if (canDrawOverlays()) return true
-        Toast.makeText(this, "Enable Display over other apps for Lunar BE Client", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Enable Display over other apps for Flarial BE", Toast.LENGTH_LONG).show()
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:$packageName")
@@ -269,9 +328,13 @@ class MainActivity : Activity() {
             putExtra("crosshair", crosshairEnabled)
             putExtra("cps", cpsEnabled)
             putExtra("clock", clockEnabled)
+            putExtra("keystrokes", keystrokesEnabled)
             putExtra("freelook", freelookEnabled)
-            putExtra("itemPhysics", itemPhysicsBadgeEnabled)
+            putExtra("zoom", zoomEnabled)
+            putExtra("itemPhysics", itemPhysicsEnabled)
+            putExtra("fullbright", fullbrightEnabled)
             putExtra("style", crosshairStyle)
+            putExtra("accent", accentHex)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
@@ -279,13 +342,13 @@ class MainActivity : Activity() {
             startService(intent)
         }
         overlayRunning = true
-        toggleOverlayBtn.text = "Stop Floating Overlay"
+        toggleOverlayBtn.text = "Stop Floating ClickGUI"
     }
 
     private fun stopOverlayService() {
         stopService(Intent(this, FloatingHudService::class.java))
         overlayRunning = false
-        toggleOverlayBtn.text = "Start Floating Overlay"
+        toggleOverlayBtn.text = "Start Floating ClickGUI"
     }
 
     private fun launchOriginalMinecraft() {
