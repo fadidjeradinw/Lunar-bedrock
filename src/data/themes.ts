@@ -153,24 +153,28 @@ system.runInterval(() => {
     name: 'True Fullbright Command',
     author: 'Flarial Community Style',
     category: 'Utility',
-    description: 'Grants infinite clean night vision via !fb or !fullbright in local/Realm worlds.',
+    description: 'Grants infinite clean night vision via !fb in local/Realm worlds (requires Beta APIs).',
     command: '!fb',
-    code: `// !fb True Fullbright Toggle (works in singleplayer/realms)
-import { world } from '@minecraft/server';
+    code: `// !fb True Fullbright Toggle (requires Beta APIs toggle)
+import { world, system } from '@minecraft/server';
 
-world.beforeEvents.chatSend.subscribe((ev) => {
-  if (ev.message.trim().toLowerCase() !== '!fb') return;
-  ev.cancel = true;
-  const player = ev.sender;
-  const hasEffect = player.getEffect('night_vision');
-  if (hasEffect) {
-    player.removeEffect('night_vision');
-    player.sendMessage('§c[Flarial] §7Fullbright §cOFF');
-  } else {
-    player.addEffect('night_vision', 20000000, { showParticles: false });
-    player.sendMessage('§c[Flarial] §7Fullbright §aON');
-  }
-});`,
+if (world.beforeEvents?.chatSend) {
+  world.beforeEvents.chatSend.subscribe((ev) => {
+    if (ev.message.trim().toLowerCase() !== '!fb') return;
+    ev.cancel = true;
+    const player = ev.sender;
+    system.run(() => {
+      const hasEffect = player.getEffect('night_vision');
+      if (hasEffect) {
+        player.removeEffect('night_vision');
+        player.sendMessage('§c[Flarial] §7Fullbright §cOFF');
+      } else {
+        player.addEffect('night_vision', 20000000, { showParticles: false });
+        player.sendMessage('§c[Flarial] §7Fullbright §aON');
+      }
+    });
+  });
+}`,
   },
   {
     id: 'kill_streak',
@@ -198,24 +202,29 @@ world.afterEvents.entityDie.subscribe((ev) => {
     name: 'Stopwatch / Timer',
     author: 'Flarial Community Style',
     category: 'Server',
-    description: 'Use !timer start / !timer stop in chat for BedWars, parkour, or speedruns.',
+    description: 'Use !timer start / !timer stop in chat for BedWars, parkour, or speedruns (requires Beta APIs).',
     command: '!timer',
-    code: `// !timer Stopwatch Utility
+    code: `// !timer Stopwatch Utility (requires Beta APIs toggle)
 import { world, system } from '@minecraft/server';
 
 const timers = new Map();
-world.beforeEvents.chatSend.subscribe((ev) => {
-  const msg = ev.message.trim().toLowerCase();
-  if (!msg.startsWith('!timer')) return;
-  ev.cancel = true;
-  if (msg.includes('stop')) {
-    timers.delete(ev.sender.id);
-    ev.sender.sendMessage('§c[Flarial] §7Timer stopped.');
-  } else {
-    timers.set(ev.sender.id, Date.now());
-    ev.sender.sendMessage('§c[Flarial] §aTimer started!');
-  }
-});
+if (world.beforeEvents?.chatSend) {
+  world.beforeEvents.chatSend.subscribe((ev) => {
+    const msg = ev.message.trim().toLowerCase();
+    if (!msg.startsWith('!timer')) return;
+    ev.cancel = true;
+    const sender = ev.sender;
+    system.run(() => {
+      if (msg.includes('stop')) {
+        timers.delete(sender.id);
+        sender.sendMessage('§c[Flarial] §7Timer stopped.');
+      } else {
+        timers.set(sender.id, Date.now());
+        sender.sendMessage('§c[Flarial] §aTimer started!');
+      }
+    });
+  });
+}
 
 system.runInterval(() => {
   for (const player of world.getAllPlayers()) {

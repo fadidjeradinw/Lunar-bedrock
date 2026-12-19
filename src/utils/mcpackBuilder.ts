@@ -279,16 +279,24 @@ async function renderDarkHotbarSlot(
   return canvasToBytes(c);
 }
 
-function makeFogJson(identifier: string, start: number, end: number, color: string) {
+function makeSingleFogJson(
+  identifier: string,
+  channel: 'air' | 'water' | 'lava' | 'powder_snow',
+  start: number,
+  end: number,
+  color: string,
+) {
   return {
     format_version: '1.16.100',
     'minecraft:fog_settings': {
       description: { identifier },
       distance: {
-        air: { fog_start: start, fog_end: end, fog_color: color, render_distance_type: 'fixed' },
-        water: { fog_start: start, fog_end: end, fog_color: '#1b3a4b', render_distance_type: 'fixed' },
-        lava: { fog_start: start, fog_end: end, fog_color: '#8f2d14', render_distance_type: 'fixed' },
-        powder_snow: { fog_start: start, fog_end: end, fog_color: '#dbeafe', render_distance_type: 'fixed' },
+        [channel]: {
+          fog_start: start,
+          fog_end: end,
+          fog_color: color,
+          render_distance_type: 'fixed',
+        },
       },
     },
   };
@@ -309,7 +317,7 @@ export async function buildFlarialMcpack(
       name: profile.packName.trim() || 'Flarial BE Pack',
       description: `Flarial-inspired Bedrock client pack (${profile.name}) — built for original Minecraft Bedrock Edition`,
       uuid: makeUuid(),
-      version: [2, 0, 0],
+      version: [2, 1, 0],
       min_engine_version: [1, 20, 0],
     },
     modules: [
@@ -317,7 +325,7 @@ export async function buildFlarialMcpack(
         description: 'Flarial BE Client Resources',
         type: 'resources',
         uuid: makeUuid(),
-        version: [2, 0, 0],
+        version: [2, 1, 0],
       },
     ],
   };
@@ -333,7 +341,7 @@ export async function buildFlarialMcpack(
       name: 'textures/ui/crosshair.png',
       data: await renderCrosshairPng(
         (s.style as CrosshairStyle) || 'cross',
-        String(s.color || accentHex),
+        String(s.color || '#FFFFFF'),
         Number(s.thickness || 2),
         Boolean(s.outline),
       ),
@@ -375,7 +383,7 @@ export async function buildFlarialMcpack(
   // FPS Boost weather removal
   if (isOn('fps_boost')) {
     const s = m.fps_boost.settings;
-    enabledList.push('FPS Boost');
+    enabledList.push('FPS Boost (No Rain/Snow)');
     if (s.noWeather !== false) {
       const empty = await renderTransparentPng(8);
       entries.push({ name: 'textures/environment/rain.png', data: empty });
@@ -383,45 +391,58 @@ export async function buildFlarialMcpack(
     }
   }
 
-  // Clear Fog + Fullbright Fog Helper
+  // Clear Fog (valid per-channel Bedrock fog settings)
   if (isOn('no_fog') || isOn('fullbright')) {
     const nf = m.no_fog?.settings || {};
     if (isOn('no_fog')) enabledList.push('Clear Fog');
-    if (isOn('fullbright')) enabledList.push('Fullbright Helper');
+    if (isOn('fullbright')) enabledList.push('Fullbright Clear Fog');
 
     if (nf.overworldFog !== false || isOn('fullbright')) {
       entries.push({
         name: 'fogs/default_fog_setting.json',
-        data: strToBytes(JSON.stringify(makeFogJson('minecraft:fog_default', 256, 512, '#cfd8e3'), null, 2)),
+        data: strToBytes(
+          JSON.stringify(makeSingleFogJson('minecraft:fog_default', 'air', 256, 512, '#cfd8e3'), null, 2),
+        ),
       });
     }
     if (nf.waterFog !== false) {
       entries.push({
         name: 'fogs/ocean_fog_setting.json',
-        data: strToBytes(JSON.stringify(makeFogJson('minecraft:fog_ocean', 48, 220, '#1e4e6e'), null, 2)),
+        data: strToBytes(
+          JSON.stringify(makeSingleFogJson('minecraft:fog_ocean', 'water', 64, 240, '#1e4e6e'), null, 2),
+        ),
       });
     }
     if (nf.lavaFog !== false) {
       entries.push({
         name: 'fogs/lava_fog_setting.json',
-        data: strToBytes(JSON.stringify(makeFogJson('minecraft:fog_lava', 18, 96, '#8f2d14'), null, 2)),
+        data: strToBytes(
+          JSON.stringify(makeSingleFogJson('minecraft:fog_lava', 'lava', 20, 96, '#8f2d14'), null, 2),
+        ),
       });
     }
     if (nf.snowFog !== false) {
       entries.push({
         name: 'fogs/powder_snow_fog_setting.json',
-        data: strToBytes(JSON.stringify(makeFogJson('minecraft:fog_powder_snow', 32, 160, '#e2e8f0'), null, 2)),
+        data: strToBytes(
+          JSON.stringify(
+            makeSingleFogJson('minecraft:fog_powder_snow', 'powder_snow', 32, 160, '#e2e8f0'),
+            null,
+            2,
+          ),
+        ),
       });
     }
   }
 
-  // Item Physics (Real Bedrock entity + animation + controller)
+  // Safe Item Physics preset config — we do NOT overwrite vanilla entity/item.entity.json
+  // without full vanilla geometry/textures because that turns dropped items invisible in Bedrock.
   if (isOn('item_physics')) {
     const s = m.item_physics.settings;
     const rot = Number(s.rotationSpeed || 180);
     const scale = Number(s.groundScale || 0.92);
     const flat = s.flatDrop !== false;
-    enabledList.push(`Item Physics (${rot}°/s)`);
+    enabledList.push(`Item Physics Preset (${rot}°/s — safe mode)`);
 
     entries.push({
       name: 'animations/flarial_item_physics.animation.json',
@@ -444,64 +465,13 @@ export async function buildFlarialMcpack(
                 loop: true,
                 bones: {
                   root: {
-                    rotation: [`query.life_time * ${rot}`, `query.life_time * ${Math.round(rot * 0.65)}`, 0],
+                    rotation: [
+                      `query.life_time * ${rot}`,
+                      `query.life_time * ${Math.round(rot * 0.65)}`,
+                      0,
+                    ],
                     scale,
                   },
-                },
-              },
-            },
-          },
-          null,
-          2,
-        ),
-      ),
-    });
-
-    entries.push({
-      name: 'animation_controllers/flarial_item_physics.animation_controllers.json',
-      data: strToBytes(
-        JSON.stringify(
-          {
-            format_version: '1.10.0',
-            animation_controllers: {
-              'controller.animation.flarial.item_physics': {
-                initial_state: 'ground',
-                states: {
-                  ground: {
-                    animations: ['item_ground'],
-                    transitions: [{ air: '!query.is_on_ground' }],
-                  },
-                  air: {
-                    animations: ['item_air'],
-                    transitions: [{ ground: 'query.is_on_ground' }],
-                  },
-                },
-              },
-            },
-          },
-          null,
-          2,
-        ),
-      ),
-    });
-
-    entries.push({
-      name: 'entity/item.entity.json',
-      data: strToBytes(
-        JSON.stringify(
-          {
-            format_version: '1.10.0',
-            'minecraft:client_entity': {
-              description: {
-                identifier: 'minecraft:item',
-                materials: { default: 'entity_alphatest' },
-                animations: {
-                  item_ground: 'animation.flarial.item_physics.ground',
-                  item_air: 'animation.flarial.item_physics.air',
-                  physics_ctrl: 'controller.animation.flarial.item_physics',
-                },
-                scripts: {
-                  animate: ['physics_ctrl'],
                 },
               },
             },
@@ -589,7 +559,7 @@ export async function buildFlarialMcpack(
   entries.push({
     name: 'README.txt',
     data: strToBytes(
-      `Flarial BE Client Pack (${profile.name})\nGenerated for original Minecraft Bedrock Edition.\n\nIncluded Modules (${enabledList.length}):\n${enabledList.map((x) => `- ${x}`).join('\n')}\n\nHow to Install:\n1. Open this .mcpack file directly with Minecraft Bedrock.\n2. Settings -> Global Resources -> Activate "${profile.packName}".\n3. Put it at the top of your active packs so Item Physics & Crosshair apply.\n`,
+      `Flarial BE Client Pack (${profile.name})\nGenerated for original Minecraft Bedrock Edition.\n\nIncluded Modules (${enabledList.length}):\n${enabledList.map((x) => `- ${x}`).join('\n')}\n\nImportant Notes:\n- Crosshair, Low Fire, No Pumpkin Blur, Glass Hotbar, Clear Fog, No Rain/Snow, and HUD Tag work out of the box on Global Resources.\n- Item Physics omits overriding vanilla entity/item.entity.json intentionally so your dropped items never turn invisible! For true 3D flat-drop item physics in singleplayer worlds, pair with a dedicated item-physics behavior/resource add-on.\n\nHow to Install:\n1. Open this .mcpack file directly with Minecraft Bedrock.\n2. Settings -> Global Resources -> Activate "${profile.packName}".\n`,
     ),
   });
 
@@ -611,16 +581,17 @@ export async function buildScriptsBehaviorPack(
   selectedScripts: ScriptTemplate[],
   packName: string,
   accentHex: string,
-): Promise<{ blob: Blob; filename: string }> {
+): Promise<{ blob: Blob; filename: string; usesBeta: boolean }> {
   const entries: ZipEntry[] = [];
+  const usesBeta = selectedScripts.some((s) => Boolean(s.command));
   const manifest = {
     format_version: 2,
     header: {
       name: `${packName} Scripts BP`,
-      description: `Bedrock Script API utilities inspired by flarialmc/scripts (${selectedScripts.map((s) => s.name).join(', ')})`,
+      description: `Bedrock Script API utilities (${selectedScripts.map((s) => s.name).join(', ')})`,
       uuid: makeUuid(),
-      version: [1, 0, 0],
-      min_engine_version: [1, 20, 80],
+      version: [1, 1, 0],
+      min_engine_version: [1, 21, 0],
     },
     modules: [
       {
@@ -628,22 +599,29 @@ export async function buildScriptsBehaviorPack(
         language: 'javascript',
         uuid: makeUuid(),
         entry: 'scripts/main.js',
-        version: [1, 0, 0],
+        version: [1, 1, 0],
       },
     ],
     dependencies: [
       {
         module_name: '@minecraft/server',
-        version: '1.11.0',
+        version: usesBeta ? '1.13.0-beta' : '1.11.0',
       },
     ],
   };
 
   const mergedCode = [
     `// Generated by Flarial BE Studio — ${selectedScripts.length} script modules`,
-    `// Enable Beta APIs in World Settings before activating.`,
+    usesBeta
+      ? '// Requires: Enable "Beta APIs" toggle in World Settings -> Experiments!'
+      : '// Uses stable @minecraft/server 1.11.0 APIs.',
     '',
-    ...selectedScripts.map((s) => `// === ${s.name} ===\n${s.code}\n`),
+    `import { world, system } from '@minecraft/server';`,
+    '',
+    ...selectedScripts.map((s) => {
+      const stripped = s.code.replace(/^import\s+.*from\s+['"]@minecraft\/server['"];?\s*$/gm, '').trim();
+      return `// === ${s.name} ===\ntry {\n${stripped}\n} catch (e) {\n  console.warn('[Flarial BE] ${s.name} error:', e);\n}\n`;
+    }),
   ].join('\n');
 
   entries.push({ name: 'manifest.json', data: strToBytes(JSON.stringify(manifest, null, 2)) });
@@ -653,5 +631,6 @@ export async function buildScriptsBehaviorPack(
   return {
     blob: createZipBlob(entries),
     filename: 'flarial-be-scripts.mcpack',
+    usesBeta,
   };
 }

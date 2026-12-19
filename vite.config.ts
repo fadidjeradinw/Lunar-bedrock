@@ -21,12 +21,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'LunarCraft BE',
-          short_name: 'LunarCraft',
+          name: 'Flarial BE Studio',
+          short_name: 'Flarial BE',
           description:
-            'Mobile-ready Bedrock voxel client launcher with playable 3D worlds, customizable HUD mods, capes, and offline play.',
-          theme_color: '#090B10',
-          background_color: '#090B10',
+            'ClickGUI client, drag-and-drop HUD Editor, real .mcpack builder, Bedrock Scripts generator, and floating Android overlay APK for original Minecraft Bedrock Edition.',
+          theme_color: '#0E0B0E',
+          background_color: '#0E0B0E',
           display: 'standalone',
           orientation: 'any',
           start_url: '/',
@@ -88,8 +88,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

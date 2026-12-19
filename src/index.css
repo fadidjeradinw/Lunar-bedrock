@@ -3,14 +3,17 @@
 
 @layer base {
   :root {
-    --font-display: "Space Grotesk", system-ui, -apple-system, sans-serif;
+    --font-display: "Inter", system-ui, -apple-system, sans-serif;
     --font-body: "Inter", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-    --fl-accent: #ff2e4c;
-    --fl-accent-hover: #ff4b65;
-    --fl-bg: #0e0b0e;
-    --fl-surface: #171316;
-    --fl-card: #1d181c;
+    --fl-accent: #ff2a43;
+    --fl-accent-dark: #851d28;
+    --fl-enabled: #229a3b;
+    --fl-bg-panel: #191415;
+    --fl-bg-card: #241d1f;
+    --fl-bg-card-active: #382c2f;
+    --fl-border: #3a2c2f;
+    --fl-edit-purple: #8e309e;
   }
 
   html,
@@ -18,101 +21,94 @@
   #root {
     height: 100%;
     font-family: var(--font-body);
-    background-color: var(--fl-bg);
-    color: #f4f4f5;
-    overflow-x: hidden;
-  }
-
-  h1,
-  h2,
-  h3,
-  .font-display {
-    font-family: var(--font-display);
-  }
-
-  .font-mono {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    background-color: #100c0d;
+    color: #f5f2f2;
+    overflow: hidden;
   }
 }
 
-.fl-glass {
-  background: color-mix(in srgb, var(--fl-surface) 88%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+.fl-panel {
+  background: rgba(24, 18, 20, 0.94);
+  border: 2px solid #2e2426;
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
 }
 
-.fl-card {
-  background: var(--fl-card);
-  border: 1px solid rgba(255, 255, 255, 0.065);
+.fl-row {
+  background: rgba(36, 29, 31, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 12px;
 }
 
-.fl-card-active {
-  border-color: color-mix(in srgb, var(--fl-accent) 52%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fl-accent) 18%, transparent),
-    0 10px 28px -12px color-mix(in srgb, var(--fl-accent) 32%, transparent);
+.fl-row-selected {
+  background: rgba(66, 52, 55, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.fl-btn-accent {
+.fl-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.fl-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 999px;
+}
+
+.fl-scroll::-webkit-scrollbar-thumb {
   background: var(--fl-accent);
-  color: #ffffff;
+  border-radius: 999px;
 }
 
-.fl-btn-accent:hover {
-  background: var(--fl-accent-hover);
-}
-
-.fl-range {
+.fl-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 5px;
+  height: 16px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(82, 50, 56, 0.6);
   outline: none;
+  overflow: hidden;
 }
 
-.fl-range::-webkit-slider-thumb {
+.fl-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 16px;
   height: 16px;
   border-radius: 999px;
   background: var(--fl-accent);
-  border: 2px solid #fff;
+  box-shadow: -300px 0 0 292px var(--fl-accent);
   cursor: pointer;
 }
 
-.safe-pb {
-  padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+.fl-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fl-accent);
+  cursor: pointer;
 }
 
-.safe-pt {
-  padding-top: max(env(safe-area-inset-top), 0.5rem);
+.fl-hud-slot {
+  background: rgba(40, 40, 40, 0.8);
+  border: 2px solid #1e1e1e;
+  box-shadow: inset 0 0 0 2px #5c5c5c;
+}
+
+.fl-edit-grid {
+  background-color: rgba(8, 12, 20, 0.56);
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
 }
 
 .no-select {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
 }
 
 @media (prefers-reduced-motion: reduce) {

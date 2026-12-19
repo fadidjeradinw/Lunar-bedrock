@@ -19,7 +19,7 @@ export const FLARIAL_MODULES: ClientModuleDef[] = [
       { key: 'rotationSpeed', label: 'Air Tumble Speed', type: 'slider', min: 60, max: 360, step: 15, unit: '°/s' },
       { key: 'groundScale', label: 'Ground Item Scale', type: 'slider', min: 0.65, max: 1.2, step: 0.05, unit: 'x' },
     ],
-    note: 'Writes real entity/item.entity.json, animation & animation_controller files into the .mcpack.',
+    note: 'Includes safe Item Physics animation preset without breaking vanilla dropped-item textures. Full 3D flat-drop physics requires a dedicated behavior/resource add-on on Bedrock.',
   },
   {
     id: 'freelook',
