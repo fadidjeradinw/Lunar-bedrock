@@ -45,11 +45,6 @@
   -webkit-touch-callout: none;
 }
 
-.touch-none-game {
-  touch-action: none;
-}
-
-/* Crisp custom scrollbars for dark obsidian launcher */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

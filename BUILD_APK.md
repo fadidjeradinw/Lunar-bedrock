@@ -1,15 +1,15 @@
-# Build LunarCraft BE Android APK (No USB / Mobile)
+# Lunar BE Overlay Client APK (On Top of Original Minecraft Bedrock)
 
-This project cannot compile a binary `.apk` inside a browser-only or Node-only container because Android SDK, Gradle, and Java are not installed here. All ready-to-build APK configuration files are included in this repo:
+This repo builds a **real native Android Floating Overlay APK** inside `android-overlay/` that runs **on top of original Minecraft Bedrock Edition** (`com.mojang.minecraftpe`) — no clone game and no `npm`/`esbuild` conflicts during APK compilation.
 
-- `.github/workflows/build-apk.yml` — GitHub Actions workflow that automatically compiles `app-debug.apk` in the cloud on push or manual run.
-- `capacitor.config.json` — Capacitor Android config (`com.lunarcraft.bedrock`, `webDir: "dist"`).
-- `public/twa-manifest.json` — Pre-filled Trusted Web Activity config for PWABuilder / Bubblewrap.
+## Build & Download From Your Phone (No USB / No PC)
 
-## Fastest Way From Your Phone (Zero USB, Zero PC)
+1. Push/sync this repository to GitHub.
+2. Open GitHub on your phone → **Actions** tab → **Build Lunar BE Overlay APK**.
+3. Wait ~1–2 minutes for Gradle to compile `app-debug.apk`.
+4. Tap **LunarBE-Overlay-Client** under **Artifacts** to download and install the APK.
+5. Grant **Display over other apps** (`SYSTEM_ALERT_WINDOW`), then tap **Launch Minecraft + Overlay**.
 
-1. Connect/sync this project to a GitHub repository.
-2. Open the repository in your phone browser → **Actions** tab → **Build Android APK**.
-3. Wait ~2 minutes for the build to finish, then tap **LunarCraft-BE-APK** under **Artifacts** to download `app-debug.apk` to your phone and install it.
+## Built-In `.mcpack` Client Pack
 
-Or use the **APK** tab inside the app to copy your live HTTPS URL into **pwabuilder.com** and generate a signed `.apk` directly in your browser.
+Open the **mcpack** tab in the web launcher to generate and download a real `.mcpack` resource pack (custom crosshair, low fire, no pumpkin blur, dark Lunar hotbar, FPS boost particles, Item Physics, Freelook HUD helper, and JSON UI tag) that imports straight into original Minecraft Bedrock Edition.
