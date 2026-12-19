@@ -1,0 +1,20 @@
+{
+  "packageId": "com.lunarcraft.bedrock",
+  "host": "ais-pre-4cqts2jwn55luhsoy66d6w-1048768197589.europe-west2.run.app",
+  "name": "LunarCraft BE",
+  "launcherName": "LunarCraft",
+  "display": "fullscreen",
+  "themeColor": "#090B10",
+  "navigationColor": "#090B10",
+  "backgroundColor": "#090B10",
+  "orientation": "landscape",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://ais-pre-4cqts2jwn55luhsoy66d6w-1048768197589.europe-west2.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-4cqts2jwn55luhsoy66d6w-1048768197589.europe-west2.run.app/pwa-maskable-512x512.png",
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "signingKey": {
+    "alias": "lunarcraft"
+  }
+}

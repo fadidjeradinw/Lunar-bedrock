@@ -1,0 +1,6 @@
+{
+  "name": "LunarCraft BE",
+  "description": "Mobile-ready Bedrock voxel client launcher with playable 3D worlds, customizable Lunar-style HUD mods, capes, and zero-USB APK / PWA installation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
