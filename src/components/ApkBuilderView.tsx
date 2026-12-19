@@ -89,11 +89,11 @@ jobs:
           java-version: 21
       - name: Install & Build Web Client
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
       - name: Install Capacitor & Generate Android Project
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           if [ ! -d android ]; then
             npx cap add android
           fi
