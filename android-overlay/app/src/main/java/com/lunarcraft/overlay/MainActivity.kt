@@ -2,13 +2,9 @@ package com.lunarcraft.overlay
 
 import android.Manifest
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -25,12 +21,9 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import java.util.Calendar
 
 class MainActivity : Activity() {
 
-    private var showSettings = false
-    private lateinit var settingsCard: LinearLayout
     private lateinit var statusText: TextView
     private lateinit var stopBtn: Button
 
@@ -46,59 +39,43 @@ class MainActivity : Activity() {
             ).toInt()
         }
 
-        val prefs = getSharedPreferences("flarial_exact", MODE_PRIVATE)
+        val prefs = getSharedPreferences("flarial_real_hud", MODE_PRIVATE)
 
         val root = ScrollView(this).apply {
             isFillViewport = true
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor("#2A1618"),
-                    Color.parseColor("#6E2A26"),
-                    Color.parseColor("#110B0C")
-                )
-            )
+            setBackgroundColor(Color.parseColor("#110D0E"))
         }
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(64), dp(28), dp(36))
-        }
-
-        val logo = FlarialLogoView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply {
-                bottomMargin = dp(18)
-            }
-        }
-
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val greetingStr = when {
-            hour < 12 -> "Good Morning!"
-            hour < 18 -> "Good Afternoon!"
-            else -> "Good Evening!"
+            setPadding(dp(20), dp(40), dp(20), dp(32))
         }
 
         val title = TextView(this).apply {
-            text = greetingStr
+            text = "Flarial BE Overlay"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
         }
 
         val subtitle = TextView(this).apply {
-            text = "Ready to play?"
-            setTextColor(Color.parseColor("#D4D0D0"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(28))
+            text = "Only real, working tools drawn on top of original Minecraft Bedrock"
+            setTextColor(Color.parseColor("#A1A1AA"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, dp(4), 0, dp(18))
+        }
+
+        statusText = TextView(this).apply {
+            text = if (canDrawOverlays()) "Overlay permission: Ready" else "Overlay permission: Tap Launch to enable"
+            setTextColor(if (canDrawOverlays()) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, 0, 0, dp(12))
         }
 
         val launchBtn = Button(this).apply {
-            text = "Launch"
+            text = "Launch Minecraft + Real Overlay"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAllCaps = false
             background = GradientDrawable().apply {
@@ -106,9 +83,9 @@ class MainActivity : Activity() {
                 cornerRadius = dp(12).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
-                dp(230),
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(50)
-            ).apply { bottomMargin = dp(12) }
+            ).apply { bottomMargin = dp(10) }
             setOnClickListener {
                 if (!ensureOverlayPermission()) return@setOnClickListener
                 startOverlayService()
@@ -116,77 +93,47 @@ class MainActivity : Activity() {
             }
         }
 
-        val settingsBtn = Button(this).apply {
-            text = "Settings"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            isAllCaps = false
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#2A2123"))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#3D3134"))
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                dp(230),
-                dp(50)
-            ).apply { bottomMargin = dp(16) }
-            setOnClickListener {
-                showSettings = !showSettings
-                settingsCard.visibility = if (showSettings) View.VISIBLE else View.GONE
-            }
-        }
-
-        statusText = TextView(this).apply {
-            text = if (canDrawOverlays()) "Overlay permission: Ready" else "Tap Launch to enable overlay permission"
-            setTextColor(if (canDrawOverlays()) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(10))
-        }
-
         stopBtn = Button(this).apply {
-            text = "Stop Floating Client"
+            text = "Stop Floating Overlay"
             visibility = if (FloatingHudService.isRunning) View.VISIBLE else View.GONE
-            setTextColor(Color.parseColor("#E4E4E7"))
+            setTextColor(Color.WHITE)
             isAllCaps = false
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#7D1C26"))
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = dp(12).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
-                dp(200),
-                dp(40)
-            ).apply { bottomMargin = dp(18) }
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(44)
+            ).apply { bottomMargin = dp(16) }
             setOnClickListener {
                 stopService(Intent(this@MainActivity, FloatingHudService::class.java))
                 visibility = View.GONE
             }
         }
 
-        settingsCard = LinearLayout(this).apply {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EB181214"))
+                setColor(Color.parseColor("#1B1517"))
                 cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#3A2C2F"))
+                setStroke(dp(1), Color.parseColor("#35282A"))
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(20) }
+            ).apply { bottomMargin = dp(16) }
         }
 
-        val cardTitle = TextView(this).apply {
-            text = "Default In-Game Modules"
+        val cardHeader = TextView(this).apply {
+            text = "Working Overlay Tools"
             setTextColor(Color.parseColor("#FF2A43"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setPadding(0, 0, 0, dp(8))
         }
-        settingsCard.addView(cardTitle)
+        card.addView(cardHeader)
 
         fun addPrefSwitch(key: String, label: String, def: Boolean) {
             val sw = Switch(this).apply {
@@ -194,40 +141,67 @@ class MainActivity : Activity() {
                 isChecked = prefs.getBoolean(key, def)
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding(0, dp(6), 0, dp(6))
+                setPadding(0, dp(8), 0, dp(8))
                 setOnCheckedChangeListener { _, checked ->
                     prefs.edit().putBoolean(key, checked).apply()
                     if (FloatingHudService.isRunning) startOverlayService()
                 }
             }
-            settingsCard.addView(sw)
+            card.addView(sw)
         }
 
-        addPrefSwitch("fps", "FPS Display", true)
-        addPrefSwitch("armor", "Armor HUD Slots", true)
-        addPrefSwitch("shortcuts", "Right Shortcuts (Zoom / FreeLook / Drop)", true)
-        addPrefSwitch("crosshair", "Custom Crosshair", true)
-        addPrefSwitch("keystrokes", "Keystrokes (WASD)", false)
-        addPrefSwitch("compass", "Direction HUD", false)
-        addPrefSwitch("stopwatch", "Stop Watch", false)
+        addPrefSwitch("crosshair", "Center Crosshair (Pass-Through)", true)
+        addPrefSwitch("clock", "Real System Clock (HH:mm)", true)
+        addPrefSwitch("stopwatch", "Real Stopwatch Timer", true)
+        addPrefSwitch("stats", "Real Screen Hz + Battery %", true)
 
-        val disclaimer = TextView(this).apply {
-            text = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."
-            setTextColor(Color.parseColor("#8A8082"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(24), dp(8), 0)
+        val styleBtn = Button(this).apply {
+            val cur = prefs.getString("crosshair_style", "cross") ?: "cross"
+            text = "Crosshair style: $cur"
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2A2123"))
+                cornerRadius = dp(10).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(42)
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                val now = prefs.getString("crosshair_style", "cross") ?: "cross"
+                val next = when (now) {
+                    "cross" -> "dot"
+                    "dot" -> "circle"
+                    "circle" -> "tshape"
+                    else -> "cross"
+                }
+                prefs.edit().putString("crosshair_style", next).apply()
+                text = "Crosshair style: $next"
+                if (FloatingHudService.isRunning) startOverlayService()
+            }
+        }
+        card.addView(styleBtn)
+
+        val honestNote = TextView(this).apply {
+            text = "Honest limitation: Android blocks normal overlay apps from reading or changing Minecraft Bedrock's internal game engine (no real Armor HUD, Coords, FreeLook, Zoom, or Item Physics from an overlay alone).\n\nFor real in-game Coords, Day Counter, Death Coords, Low HP Alert, and !fb Fullbright, import the generated .mcpack Resource & Script packs directly into Minecraft."
+            setTextColor(Color.parseColor("#D4D4D8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#261B14"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#66F59E0B"))
+            }
         }
 
-        col.addView(logo)
         col.addView(title)
         col.addView(subtitle)
-        col.addView(launchBtn)
-        col.addView(settingsBtn)
         col.addView(statusText)
+        col.addView(launchBtn)
         col.addView(stopBtn)
-        col.addView(settingsCard)
-        col.addView(disclaimer)
+        col.addView(card)
+        col.addView(honestNote)
         root.addView(col)
         setContentView(root)
     }
@@ -235,7 +209,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         val ok = canDrawOverlays()
-        statusText.text = if (ok) "Overlay permission: Ready" else "Tap Launch to enable overlay permission"
+        statusText.text = if (ok) "Overlay permission: Ready" else "Overlay permission: Tap Launch to enable"
         statusText.setTextColor(if (ok) Color.parseColor("#4ADE80") else Color.parseColor("#FBBF24"))
         stopBtn.visibility = if (FloatingHudService.isRunning) View.VISIBLE else View.GONE
     }
@@ -253,7 +227,7 @@ class MainActivity : Activity() {
 
     private fun ensureOverlayPermission(): Boolean {
         if (canDrawOverlays()) return true
-        Toast.makeText(this, "Enable Display over other apps for Flarial BE", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Enable Display over other apps", Toast.LENGTH_LONG).show()
         try {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         } catch (_: Exception) {
@@ -273,7 +247,7 @@ class MainActivity : Activity() {
                 startService(intent)
                 stopBtn.visibility = View.VISIBLE
             } catch (e: Exception) {
-                Toast.makeText(this, "Failed to start overlay: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Overlay error: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -288,36 +262,7 @@ class MainActivity : Activity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("minecraft://")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
-            Toast.makeText(this, "Original Minecraft Bedrock is not installed", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    class FlarialLogoView(context: Context) : View(context) {
-        private val pTop = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF2A43") }
-        private val pMid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E31E36") }
-        private val pBot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B51428") }
-        private val pWing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#9B1222") }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val sx = width / 64f
-            val sy = height / 64f
-            fun drawPoly(paint: Paint, vararg pts: Float) {
-                val path = Path()
-                path.moveTo(pts[0] * sx, pts[1] * sy)
-                var i = 2
-                while (i < pts.size) {
-                    path.lineTo(pts[i] * sx, pts[i + 1] * sy)
-                    i += 2
-                }
-                path.close()
-                canvas.drawPath(path, paint)
-            }
-            drawPoly(pTop, 18f, 11f, 56f, 11f, 45f, 24f, 18f, 24f)
-            drawPoly(pMid, 18f, 28f, 46f, 28f, 37f, 39f, 18f, 39f)
-            drawPoly(pBot, 18f, 42f, 29f, 42f, 29f, 55f, 18f, 48f)
-            drawPoly(pWing, 10f, 17f, 18f, 11f, 18f, 24f, 10f, 29f)
-            drawPoly(pWing, 10f, 33f, 18f, 28f, 18f, 39f, 10f, 44f)
+            Toast.makeText(this, "Minecraft Bedrock is not installed", Toast.LENGTH_LONG).show()
         }
     }
 }

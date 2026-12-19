@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,6 +14,7 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -24,9 +26,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class FloatingHudService : Service() {
 
@@ -35,57 +39,40 @@ class FloatingHudService : Service() {
         var isRunning: Boolean = false
     }
 
-    private data class ModDef(
-        val id: String,
-        val name: String,
-        val category: String,
-        val desc: String
-    )
-
-    private val catalog = listOf(
-        ModDef("fps", "FPS", "HUD", "Shows your current frames per second."),
-        ModDef("armor", "Armor HUD", "HUD", "Displays worn armor hotbar slots."),
-        ModDef("cps", "CPS", "HUD", "Counts taps per second."),
-        ModDef("compass", "Direction HUD", "HUD", "Shows a horizontal compass."),
-        ModDef("keystrokes", "Keystrokes", "HUD", "Displays WASD movement keys."),
-        ModDef("stopwatch", "Stop Watch", "HUD", "Displays elapsed timer."),
-        ModDef("crosshair", "Custom Crosshair", "Visual", "Precision center crosshair overlay."),
-        ModDef("fullbright", "Fullbright", "Visual", "Brightness status helper."),
-        ModDef("item_physics", "Item Physics", "Visual", "Pair with .mcpack preset."),
-        ModDef("shortcuts", "Shortcut Bar", "Input", "Quick Drop, Tab, Zoom & FreeLook."),
-        ModDef("freelook", "FreeLook", "Input", "Toggle 360° camera button."),
-        ModDef("zoom", "Zoom", "Input", "Toggle magnification shortcut.")
-    )
-
     private lateinit var windowManager: WindowManager
     private val activeViews = ArrayList<View>()
     private val handler = Handler(Looper.getMainLooper())
-    private val clickTimes = ArrayList<Long>()
-    private var fpsLabel: TextView? = null
+    private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    private var statsLabel: TextView? = null
     private var swLabel: TextView? = null
 
     private var menuOpen = false
-    private var selectedModId = "fps"
-    private var freelookOn = false
-    private var zoomOn = false
+    private var showCrosshair = true
+    private var showClock = true
+    private var showStopwatch = true
+    private var showStats = true
+    private var crosshairStyle = "cross"
+
     private var swRunning = false
-    private var swDeci = 0
+    private var swBaseMs = 0L
+    private var swAccumMs = 0L
 
-    private val modEnabled = HashMap<String, Boolean>()
-
-    private val tickRunnable = object : Runnable {
+    private val tick = object : Runnable {
         override fun run() {
-            val now = SystemClock.elapsedRealtime()
-            clickTimes.removeAll { now - it > 1000L }
             val parts = ArrayList<String>()
-            if (isOn("fps")) parts.add("FPS: ${60 + (clickTimes.size * 2)}")
-            if (isOn("cps")) parts.add("CPS: ${clickTimes.size}")
-            if (freelookOn) parts.add("FREELOOK")
-            if (zoomOn) parts.add("ZOOM")
-            fpsLabel?.text = if (parts.isEmpty()) "FLARIAL" else parts.joinToString(" | ")
+            if (showClock) parts.add(timeFmt.format(Date()))
+            if (showStats) {
+                val hz = getScreenRefreshHz()
+                val bat = getBatteryPct()
+                if (hz > 0) parts.add("${hz}Hz")
+                if (bat >= 0) parts.add("${bat}%")
+            }
+            statsLabel?.text = parts.joinToString(" · ")
+
             if (swRunning) {
-                swDeci += 2
-                swLabel?.text = String.format("%.1fs", swDeci / 10.0)
+                val total = swAccumMs + (SystemClock.elapsedRealtime() - swBaseMs)
+                swLabel?.text = formatElapsed(total)
             }
             handler.postDelayed(this, 200L)
         }
@@ -103,33 +90,23 @@ class FloatingHudService : Service() {
         isRunning = true
         loadPrefs()
         scheduleRebuild()
-        handler.removeCallbacks(tickRunnable)
-        handler.post(tickRunnable)
+        handler.removeCallbacks(tick)
+        handler.post(tick)
         return START_STICKY
     }
 
     private fun loadPrefs() {
-        val p = getSharedPreferences("flarial_exact", MODE_PRIVATE)
-        modEnabled["fps"] = p.getBoolean("fps", true)
-        modEnabled["armor"] = p.getBoolean("armor", true)
-        modEnabled["cps"] = p.getBoolean("cps", false)
-        modEnabled["compass"] = p.getBoolean("compass", false)
-        modEnabled["keystrokes"] = p.getBoolean("keystrokes", false)
-        modEnabled["stopwatch"] = p.getBoolean("stopwatch", false)
-        modEnabled["crosshair"] = p.getBoolean("crosshair", true)
-        modEnabled["fullbright"] = p.getBoolean("fullbright", true)
-        modEnabled["item_physics"] = p.getBoolean("item_physics", true)
-        modEnabled["shortcuts"] = p.getBoolean("shortcuts", true)
-        modEnabled["freelook"] = p.getBoolean("freelook", true)
-        modEnabled["zoom"] = p.getBoolean("zoom", true)
+        val p = getSharedPreferences("flarial_real_hud", MODE_PRIVATE)
+        showCrosshair = p.getBoolean("crosshair", true)
+        showClock = p.getBoolean("clock", true)
+        showStopwatch = p.getBoolean("stopwatch", true)
+        showStats = p.getBoolean("stats", true)
+        crosshairStyle = p.getString("crosshair_style", "cross") ?: "cross"
     }
 
-    private fun saveMod(id: String, value: Boolean) {
-        modEnabled[id] = value
-        getSharedPreferences("flarial_exact", MODE_PRIVATE).edit().putBoolean(id, value).apply()
+    private fun savePref(key: String, valBool: Boolean) {
+        getSharedPreferences("flarial_real_hud", MODE_PRIVATE).edit().putBoolean(key, valBool).apply()
     }
-
-    private fun isOn(id: String): Boolean = modEnabled[id] == true
 
     private fun scheduleRebuild() {
         handler.post { if (isRunning) rebuild() }
@@ -137,14 +114,10 @@ class FloatingHudService : Service() {
 
     private fun rebuild() {
         clearViews()
-        if (isOn("fps") || isOn("cps")) addTopFpsBar()
-        if (isOn("armor")) addArmorHud()
-        if (isOn("compass")) addDirectionHud()
-        if (isOn("stopwatch")) addStopwatch()
-        if (isOn("keystrokes")) addKeystrokes()
-        if (isOn("shortcuts")) addShortcutDock()
-        if (isOn("crosshair") && !menuOpen) addCrosshair()
-        if (!menuOpen) addFloatingBadge() else addDualClickGui()
+        if (showClock || showStats) addStatsBar()
+        if (showStopwatch) addStopwatchBar()
+        if (showCrosshair) addCrosshair(crosshairStyle)
+        if (menuOpen) addSettingsPanel() else addFloatingToggle()
     }
 
     override fun onDestroy() {
@@ -156,6 +129,34 @@ class FloatingHudService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun getScreenRefreshHz(): Int {
+        return try {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.refreshRate.toInt()
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun getBatteryPct(): Int {
+        return try {
+            val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    private fun formatElapsed(ms: Long): String {
+        val tenths = (ms / 100L) % 10L
+        val totalSec = ms / 1000L
+        val sec = totalSec % 60L
+        val min = totalSec / 60L
+        return String.format(Locale.US, "%02d:%02d.%d", min, sec, tenths)
+    }
+
     private fun dp(v: Int): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
     ).toInt()
@@ -163,41 +164,35 @@ class FloatingHudService : Service() {
     private fun overlayType(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
 
-    private fun add(view: View, params: WindowManager.LayoutParams) {
+    private fun add(v: View, p: WindowManager.LayoutParams) {
         try {
-            windowManager.addView(view, params)
-            activeViews.add(view)
+            windowManager.addView(v, p)
+            activeViews.add(v)
         } catch (_: Exception) {}
     }
 
-    private fun update(view: View, params: WindowManager.LayoutParams) {
-        try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
+    private fun update(v: View, p: WindowManager.LayoutParams) {
+        try { windowManager.updateViewLayout(v, p) } catch (_: Exception) {}
     }
 
     private fun clearViews() {
         activeViews.forEach { v -> try { windowManager.removeView(v) } catch (_: Exception) {} }
         activeViews.clear()
-        fpsLabel = null
+        statsLabel = null
         swLabel = null
     }
 
-    private fun mcSlotBg(): GradientDrawable = GradientDrawable().apply {
-        setColor(Color.parseColor("#BF2B2B2B"))
-        cornerRadius = 0f
-        setStroke(dp(2), Color.parseColor("#80666666"))
-    }
-
     private fun startForegroundSafe() {
-        val cid = "flarial_exact_hud"
+        val cid = "flarial_real_hud"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(
-                NotificationChannel(cid, "Flarial BE ClickGUI", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(cid, "Flarial BE Real Overlay", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, cid)
         else @Suppress("DEPRECATION") Notification.Builder(this)
-        val n = b.setContentTitle("Flarial BE Client")
-            .setContentText("Floating ClickGUI active over Minecraft")
+        val n = b.setContentTitle("Flarial BE Overlay Active")
+            .setContentText("Real Clock, Hz/Battery, Stopwatch & Crosshair")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)
             .build()
@@ -208,365 +203,282 @@ class FloatingHudService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun addFloatingBadge() {
-        val sz = dp(46)
-        val params = WindowManager.LayoutParams(
-            sz, sz, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.START; x = dp(18); y = -dp(55) }
-
-        val wrap = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#F0120E0F"))
-                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
-            }
-            addView(MainActivity.FlarialLogoView(this@FloatingHudService).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
-            })
-        }
-
+    private fun attachDrag(view: View, params: WindowManager.LayoutParams, invertX: Boolean, onTap: () -> Unit) {
         var ix = 0; var iy = 0; var tx = 0f; var ty = 0f; var moved = false
-        wrap.setOnTouchListener { _, ev ->
+        view.setOnTouchListener { _, ev ->
             when (ev.action) {
-                MotionEvent.ACTION_DOWN -> { ix = params.x; iy = params.y; tx = ev.rawX; ty = ev.rawY; moved = false; true }
+                MotionEvent.ACTION_DOWN -> {
+                    ix = params.x; iy = params.y; tx = ev.rawX; ty = ev.rawY; moved = false; true
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (ev.rawX - tx).toInt(); val dy = (ev.rawY - ty).toInt()
+                    val dx = if (invertX) (tx - ev.rawX).toInt() else (ev.rawX - tx).toInt()
+                    val dy = (ev.rawY - ty).toInt()
                     if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true
-                    params.x = ix + dx; params.y = iy + dy; update(wrap, params); true
+                    params.x = ix + dx; params.y = iy + dy
+                    update(view, params)
+                    true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) { menuOpen = true; scheduleRebuild() }
+                    if (!moved) onTap()
                     true
                 }
                 else -> false
             }
         }
-        add(wrap, params)
     }
 
-    private fun addTopFpsBar() {
+    private fun addStatsBar() {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(34) }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = dp(14); y = dp(32) }
 
         val tv = TextView(this).apply {
-            text = "FPS: 60"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(14), dp(4), dp(14), dp(4))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#A61E2C3A")) }
-            setOnClickListener { clickTimes.add(SystemClock.elapsedRealtime()) }
-        }
-        fpsLabel = tv
-        add(tv, params)
-    }
-
-    private fun addArmorHud() {
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.END; x = dp(12); y = dp(16) }
-
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        repeat(5) {
-            row.addView(View(this).apply {
-                background = mcSlotBg()
-                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
-            })
-        }
-        add(row, params)
-    }
-
-    private fun addDirectionHud() {
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(66) }
-
-        val tv = TextView(this).apply {
-            text = "E   SE   S   SW   W   NW   N"
+            text = timeFmt.format(Date())
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#73000000")) }
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CC141012"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+            }
         }
+        attachDrag(tv, params, false) { menuOpen = !menuOpen; scheduleRebuild() }
+        statsLabel = tv
         add(tv, params)
     }
 
-    private fun addStopwatch() {
+    private fun addStopwatchBar() {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER; y = -dp(40) }
+        ).apply { gravity = Gravity.TOP or Gravity.END; x = dp(14); y = dp(32) }
 
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(6), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CC141012"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+            }
+        }
+
+        val currentMs = if (swRunning) swAccumMs + (SystemClock.elapsedRealtime() - swBaseMs) else swAccumMs
         val tv = TextView(this).apply {
-            text = "Stop Watch"
+            text = formatElapsed(currentMs)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#99000000")) }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(4), 0, dp(8), 0)
         }
-        val playPause = TextView(this).apply {
+        val playBtn = TextView(this).apply {
             text = if (swRunning) "||" else "▶"
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#B3000000")) }
-            setOnClickListener { swRunning = !swRunning; scheduleRebuild() }
+            setTextColor(Color.parseColor("#FF2A43"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            setOnClickListener {
+                if (swRunning) {
+                    swAccumMs += SystemClock.elapsedRealtime() - swBaseMs
+                    swRunning = false
+                } else {
+                    swBaseMs = SystemClock.elapsedRealtime()
+                    swRunning = true
+                }
+                scheduleRebuild()
+            }
         }
-        val reset = TextView(this).apply {
-            text = "C"
-            setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = GradientDrawable().apply { setColor(Color.parseColor("#B3000000")) }
-            setOnClickListener { swRunning = false; swDeci = 0; tv.text = "Stop Watch" }
+        val resetBtn = TextView(this).apply {
+            text = "↺"
+            setTextColor(Color.parseColor("#D4D4D8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(6), dp(2), dp(4), dp(2))
+            setOnClickListener {
+                swRunning = false
+                swAccumMs = 0L
+                swBaseMs = 0L
+                tv.text = "00:00.0"
+            }
         }
+
         swLabel = tv
-        row.addView(tv); row.addView(playPause); row.addView(reset)
+        row.addView(tv); row.addView(playBtn); row.addView(resetBtn)
+        attachDrag(row, params, true) {}
         add(row, params)
     }
 
-    private fun addKeystrokes() {
+    private fun addFloatingToggle() {
+        val sz = dp(42)
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.BOTTOM or Gravity.START; x = dp(18); y = dp(76) }
-
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        fun k(lbl: String): TextView = TextView(this).apply {
-            text = lbl; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); typeface = Typeface.DEFAULT_BOLD
-            background = mcSlotBg()
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
-        }
-        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(k("A")); addView(k("S")); addView(k("D")) }
-        col.addView(k("W")); col.addView(r)
-        add(col, params)
-    }
-
-    private fun addShortcutDock() {
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+            sz, sz, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.END; x = dp(14); y = dp(20) }
+        ).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.START; x = dp(12); y = -dp(40) }
 
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-        fun slotBtn(lbl: String, active: Boolean, onTap: () -> Unit): TextView = TextView(this).apply {
-            text = lbl; gravity = Gravity.CENTER
-            setTextColor(if (active) Color.parseColor("#FF2A43") else Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        val btn = TextView(this).apply {
+            text = "F"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#FF2A43"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = Typeface.DEFAULT_BOLD
-            background = mcSlotBg()
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { bottomMargin = dp(6) }
-            setOnClickListener { onTap() }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#F0141012"))
+                setStroke(dp(2), Color.parseColor("#FF2A43"))
+            }
         }
-        if (isOn("zoom")) col.addView(slotBtn("Z", zoomOn) { zoomOn = !zoomOn; scheduleRebuild() })
-        if (isOn("freelook")) col.addView(slotBtn("FL", freelookOn) { freelookOn = !freelookOn; scheduleRebuild() })
-        add(col, params)
+        attachDrag(btn, params, false) { menuOpen = true; scheduleRebuild() }
+        add(btn, params)
     }
 
-    private fun addCrosshair() {
-        val sz = dp(28)
+    private fun addSettingsPanel() {
+        val params = WindowManager.LayoutParams(
+            dp(240), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F2191415"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(2), Color.parseColor("#FF2A43"))
+            }
+        }
+
+        panel.addView(TextView(this).apply {
+            text = "Real Overlay Tools"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(8))
+        })
+
+        fun addSw(label: String, key: String, checked: Boolean, set: (Boolean) -> Unit) {
+            panel.addView(Switch(this).apply {
+                text = label
+                isChecked = checked
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, dp(4), 0, dp(4))
+                setOnCheckedChangeListener { _, c ->
+                    set(c); savePref(key, c); scheduleRebuild()
+                }
+            })
+        }
+
+        addSw("Crosshair ($crosshairStyle)", "crosshair", showCrosshair) { showCrosshair = it }
+        addSw("Real Clock", "clock", showClock) { showClock = it }
+        addSw("Real Stopwatch", "stopwatch", showStopwatch) { showStopwatch = it }
+        addSw("Screen Hz + Battery %", "stats", showStats) { showStats = it }
+
+        panel.addView(TextView(this).apply {
+            text = "CYCLE CROSSHAIR: $crosshairStyle"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2A2123"))
+                cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener {
+                crosshairStyle = when (crosshairStyle) {
+                    "cross" -> "dot"
+                    "dot" -> "circle"
+                    "circle" -> "tshape"
+                    else -> "cross"
+                }
+                getSharedPreferences("flarial_real_hud", MODE_PRIVATE)
+                    .edit().putString("crosshair_style", crosshairStyle).apply()
+                scheduleRebuild()
+            }
+        })
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
+        }
+        row.addView(TextView(this).apply {
+            text = "HIDE"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(16), dp(7), dp(16), dp(7))
+            background = GradientDrawable().apply { setColor(Color.parseColor("#FF2A43")); cornerRadius = dp(8).toFloat() }
+            setOnClickListener { menuOpen = false; scheduleRebuild() }
+        })
+        row.addView(TextView(this).apply {
+            text = "STOP"
+            setTextColor(Color.parseColor("#D4D4D8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(16), dp(7), dp(16), dp(7))
+            setOnClickListener { stopSelf() }
+        })
+        panel.addView(row)
+        add(panel, params)
+    }
+
+    private fun addCrosshair(style: String) {
+        val sz = dp(30)
         val params = WindowManager.LayoutParams(
             sz, sz, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.CENTER }
-        add(CrosshairView(this), params)
+        add(CrosshairView(this, style), params)
     }
 
-    private fun addDualClickGui() {
-        val screenW = resources.displayMetrics.widthPixels
-        val screenH = resources.displayMetrics.heightPixels
-        val panelW = Math.min(dp(290), (screenW * 0.44f).toInt())
-        val panelH = Math.min(dp(340), (screenH * 0.84f).toInt())
-
-        // LEFT PANEL
-        val lp = WindowManager.LayoutParams(
-            panelW, panelH, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.START; x = dp(14) }
-
-        val left = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F0181214"))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(2), Color.parseColor("#35282A"))
-            }
-        }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(10), dp(8))
-            addView(MainActivity.FlarialLogoView(this@FloatingHudService).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(10) }
-            })
-            addView(TextView(this@FloatingHudService).apply {
-                text = "FLARIAL BE"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.DEFAULT_BOLD
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(TextView(this@FloatingHudService).apply {
-                text = "CLOSE"
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#2A2123"))
-                    cornerRadius = dp(6).toFloat()
-                }
-                setOnClickListener { menuOpen = false; scheduleRebuild() }
-            })
-        }
-        left.addView(header)
-
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(10))
-        }
-
-        var lastCat = ""
-        for (mod in catalog) {
-            if (mod.category != lastCat) {
-                lastCat = mod.category
-                list.addView(TextView(this).apply {
-                    text = "⌄  $lastCat"
-                    setTextColor(Color.parseColor("#D4D0D0"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setPadding(dp(4), dp(8), dp(4), dp(4))
-                })
-            }
-            val enabled = isOn(mod.id)
-            val isSel = selectedModId == mod.id
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(7), dp(8), dp(7))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(5) }
-                background = GradientDrawable().apply {
-                    setColor(if (isSel) Color.parseColor("#423437") else Color.parseColor("#241D1F"))
-                    cornerRadius = dp(10).toFloat()
-                }
-                setOnClickListener { selectedModId = mod.id; scheduleRebuild() }
-            }
-            row.addView(TextView(this).apply {
-                text = mod.name
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(TextView(this).apply {
-                text = if (enabled) "Enabled" else "Disabled"
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = GradientDrawable().apply {
-                    setColor(if (enabled) Color.parseColor("#229A3B") else Color.parseColor("#7D1C26"))
-                    cornerRadius = dp(6).toFloat()
-                }
-                setOnClickListener { saveMod(mod.id, !enabled); scheduleRebuild() }
-            })
-            list.addView(row)
-        }
-        scroll.addView(list)
-        left.addView(scroll)
-        add(left, lp)
-
-        // RIGHT PANEL
-        val sel = catalog.firstOrNull { it.id == selectedModId } ?: catalog[0]
-        val rp = WindowManager.LayoutParams(
-            panelW, panelH, overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.END; x = dp(14) }
-
-        val right = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F0181214"))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(2), Color.parseColor("#35282A"))
-            }
-        }
-        right.addView(TextView(this).apply {
-            text = sel.name
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        right.addView(TextView(this).apply {
-            text = sel.desc
-            setTextColor(Color.parseColor("#A1A1AA"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(0, dp(2), 0, dp(10))
-        })
-        right.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor("#FF2A43"))
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(2)).apply { bottomMargin = dp(14) }
-        })
-        val sw = Switch(this).apply {
-            text = "Enable ${sel.name}"
-            isChecked = isOn(sel.id)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setOnCheckedChangeListener { _, checked -> saveMod(sel.id, checked); scheduleRebuild() }
-        }
-        right.addView(sw)
-
-        right.addView(TextView(this).apply {
-            text = "STOP OVERLAY"
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#D4D0D0"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(24) }
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#7D1C26"))
-                cornerRadius = dp(8).toFloat()
-            }
-            setOnClickListener { stopSelf() }
-        })
-
-        add(right, rp)
-    }
-
-    private class CrosshairView(context: Context) : View(context) {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private class CrosshairView(context: Context, private val style: String) : View(context) {
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; strokeWidth = 4f; style = Paint.Style.STROKE
         }
+        private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 0, 0, 0); strokeWidth = 7f; style = Paint.Style.STROKE
+        }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; style = Paint.Style.FILL
+        }
+
         override fun onDraw(canvas: Canvas) {
             val cx = width / 2f; val cy = height / 2f
-            canvas.drawLine(cx - 12f, cy, cx + 12f, cy, p)
-            canvas.drawLine(cx, cy - 12f, cx, cy + 12f, p)
+            when (style) {
+                "dot" -> {
+                    canvas.drawCircle(cx, cy, 5.5f, outline)
+                    canvas.drawCircle(cx, cy, 3.5f, fill)
+                }
+                "circle" -> {
+                    canvas.drawCircle(cx, cy, 12f, outline)
+                    canvas.drawCircle(cx, cy, 12f, stroke)
+                    canvas.drawCircle(cx, cy, 2.2f, fill)
+                }
+                "tshape" -> {
+                    canvas.drawLine(cx - 12f, cy, cx + 12f, cy, outline)
+                    canvas.drawLine(cx, cy, cx, cy + 12f, outline)
+                    canvas.drawLine(cx - 12f, cy, cx + 12f, cy, stroke)
+                    canvas.drawLine(cx, cy, cx, cy + 12f, stroke)
+                }
+                else -> {
+                    canvas.drawLine(cx - 12f, cy, cx + 12f, cy, outline)
+                    canvas.drawLine(cx, cy - 12f, cx, cy + 12f, outline)
+                    canvas.drawLine(cx - 12f, cy, cx + 12f, cy, stroke)
+                    canvas.drawLine(cx, cy - 12f, cx, cy + 12f, stroke)
+                }
+            }
         }
     }
 }

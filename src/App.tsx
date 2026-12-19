@@ -1,1142 +1,1235 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
-  ChevronDown,
-  ChevronRight,
-  DoorOpen,
+  Code2,
+  Copy,
+  Download,
   ExternalLink,
-  List,
-  Orbit,
-  Pause,
-  Pencil,
-  Play,
-  RotateCcw,
-  Search,
-  Settings,
-  Shield,
-  Star,
+  Flame,
+  CloudOff,
+  Crosshair,
+  EyeOff,
+  LayoutGrid,
+  CloudRain,
+  Tag,
+  Server,
+  Smartphone,
+  Terminal,
+  Package,
+  ChevronDown,
+  ChevronUp,
+  BatteryCharging,
+  Clock,
+  Timer,
+  Plus,
 } from 'lucide-react';
 import { FlarialEmblem } from './components/FlarialEmblem';
-import { FlarialIcon } from './components/FlarialIcon';
-import { FlarialSettingsModal } from './components/FlarialSettingsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import {
-  DEFAULT_FLARIAL_STATE,
-  DEFAULT_WIDGET_POSITIONS,
-  FLARIAL_CATALOG,
-  FLARIAL_CATEGORIES,
-  FlarialCategory,
-  FlarialModule,
-  ModuleSettingItem,
-} from './data/flarialCatalog';
 import { usePersistentState } from './hooks/usePersistentState';
+import { FEATURED_SERVERS, SCRIPT_TEMPLATES } from './data/themes';
+import { DEFAULT_MODULE_STATES } from './data/flarialModules';
+import { buildFlarialMcpack, buildScriptsBehaviorPack } from './utils/mcpackBuilder';
+import { ClientProfile, CrosshairStyle } from './types/client';
 
-type ScreenMode = 'launcher' | 'loading' | 'game' | 'clickgui' | 'edit_hud';
+type StudioTab = 'resource' | 'scripts' | 'servers' | 'apk';
 
-interface SavedModState {
-  enabled: boolean;
-  favorite: boolean;
-  settings: Record<string, string | number | boolean>;
+interface PackConfig {
+  packName: string;
+  accent: string;
+  crosshairEnabled: boolean;
+  crosshairStyle: CrosshairStyle;
+  crosshairColor: string;
+  crosshairThickness: number;
+  crosshairOutline: boolean;
+  lowFireEnabled: boolean;
+  fireHeight: number;
+  soulFire: boolean;
+  noPumpkinEnabled: boolean;
+  clearFogEnabled: boolean;
+  fogOverworld: boolean;
+  fogWater: boolean;
+  fogLava: boolean;
+  fogSnow: boolean;
+  darkHotbarEnabled: boolean;
+  hotbarOpacity: number;
+  hotbarAccent: boolean;
+  noWeatherEnabled: boolean;
+  hudTagEnabled: boolean;
 }
 
-interface WidgetPos {
-  label: string;
-  x: number;
-  y: number;
-  scale: number;
+const DEFAULT_PACK_CONFIG: PackConfig = {
+  packName: 'Flarial BE Pack',
+  accent: '#FF2A43',
+  crosshairEnabled: true,
+  crosshairStyle: 'cross',
+  crosshairColor: '#FF2A43',
+  crosshairThickness: 2,
+  crosshairOutline: true,
+  lowFireEnabled: true,
+  fireHeight: 35,
+  soulFire: false,
+  noPumpkinEnabled: true,
+  clearFogEnabled: true,
+  fogOverworld: true,
+  fogWater: true,
+  fogLava: true,
+  fogSnow: true,
+  darkHotbarEnabled: true,
+  hotbarOpacity: 72,
+  hotbarAccent: true,
+  noWeatherEnabled: true,
+  hudTagEnabled: true,
+};
+
+const WORKFLOW_YAML = `name: Build Flarial BE Overlay APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-overlay-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Compile Native Android Overlay APK
+        working-directory: android-overlay
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload Downloadable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlarialBE-Overlay-Client
+          path: android-overlay/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+`;
+
+const ACCENT_SWATCHES = ['#FF2A43', '#22D3EE', '#10B981', '#F59E0B', '#A855F7', '#F4F4F5'];
+
+const CROSSHAIR_STYLES: Array<{ value: CrosshairStyle; label: string }> = [
+  { value: 'cross', label: 'Cross' },
+  { value: 'dot', label: 'Dot' },
+  { value: 'circle', label: 'Ring' },
+  { value: 'tshape', label: 'T-Shape' },
+  { value: 'arrow', label: 'Chevron' },
+];
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-const SUNSET_BG = '/src/assets/images/hero_lunar_world_1797671178133.jpg';
-const WORLD_BG = '/src/assets/images/world_skypvp_arena_1797671179204.jpg';
+/** Real 16x16 pixel preview matching renderCrosshairPng in mcpackBuilder.ts */
+const CrosshairPreviewCanvas: React.FC<{
+  style: CrosshairStyle;
+  color: string;
+  thickness: number;
+  outline: boolean;
+}> = ({ style, color, thickness, outline }) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
 
-export default function App() {
-  const [mode, setMode] = useState<ScreenMode>('launcher');
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-
-  const [modStates, setModStates] = usePersistentState<Record<string, SavedModState>>(
-    'flarial_exact_mods_v1',
-    DEFAULT_FLARIAL_STATE,
-  );
-  const [widgetPos, setWidgetPos] = usePersistentState<Record<string, WidgetPos>>(
-    'flarial_exact_positions_v1',
-    DEFAULT_WIDGET_POSITIONS,
-  );
-
-  // ClickGUI UI state
-  const [selectedModId, setSelectedModId] = useState<string>('armor_hud');
-  const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
-
-  // Edit HUD state
-  const [editTool, setEditTool] = useState<'move' | 'resize'>('move');
-  const dragRef = useRef<{
-    id: string;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-    origScale: number;
-  } | null>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-
-  // Live widget states
-  const [fps, setFps] = useState(91);
-  const [clockText, setClockText] = useState('12:00');
-  const [clicks, setClicks] = useState<number[]>([]);
-  const [keysDown, setKeysDown] = useState<Record<string, boolean>>({});
-  const [zoomActive, setZoomActive] = useState(false);
-  const [freelookActive, setFreelookActive] = useState(false);
-  const [swRunning, setSwRunning] = useState(false);
-  const [swElapsed, setSwElapsed] = useState(0);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
-  };
-
-  // Safe getter merging defaults
-  const getMod = (id: string): SavedModState => {
-    const def = DEFAULT_FLARIAL_STATE[id];
-    const cur = modStates?.[id];
-    if (!cur) return def ?? { enabled: false, favorite: false, settings: {} };
-    return {
-      enabled: Boolean(cur.enabled),
-      favorite: Boolean(cur.favorite),
-      settings: { ...(def?.settings || {}), ...(cur.settings || {}) },
-    };
-  };
-
-  const toggleMod = (id: string) => {
-    const cur = getMod(id);
-    setModStates((prev) => ({
-      ...prev,
-      [id]: { ...cur, enabled: !cur.enabled },
-    }));
-  };
-
-  const toggleFav = (id: string) => {
-    const cur = getMod(id);
-    setModStates((prev) => ({
-      ...prev,
-      [id]: { ...cur, favorite: !cur.favorite },
-    }));
-  };
-
-  const setModSetting = (id: string, key: string, value: string | number | boolean) => {
-    const cur = getMod(id);
-    setModStates((prev) => ({
-      ...prev,
-      [id]: { ...cur, settings: { ...cur.settings, [key]: value } },
-    }));
-  };
-
-  const resetModule = (mod: FlarialModule) => {
-    const defaults = Object.fromEntries(mod.settings.map((s) => [s.key, s.defaultValue]));
-    setModStates((prev) => ({
-      ...prev,
-      [mod.id]: { ...getMod(mod.id), settings: defaults },
-    }));
-    showToast(`${mod.name} reset`);
-  };
-
-  const handleLaunch = () => {
-    setMode('loading');
-    setTimeout(() => setMode('clickgui'), 850);
-  };
-
-  // Live FPS counter
   useEffect(() => {
-    let frames = 0;
-    let last = performance.now();
-    let raf = 0;
-    const tick = (now: number) => {
-      frames++;
-      if (now - last >= 600) {
-        setFps(Math.min(240, Math.round((frames * 1000) / (now - last))));
-        frames = 0;
-        last = now;
+    const c = ref.current;
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 16, 16);
+    const t = Math.max(1, Math.min(3, Math.round(thickness)));
+    const start = Math.floor(8 - t / 2);
+
+    const drawShape = (fill: string, pad: number) => {
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = fill;
+      if (style === 'dot') {
+        ctx.fillRect(7 - pad, 7 - pad, 2 + pad * 2, 2 + pad * 2);
+      } else if (style === 'circle') {
+        ctx.lineWidth = 1.4 + pad;
+        ctx.beginPath();
+        ctx.arc(8, 8, 5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillRect(7 - pad, 7 - pad, 2 + pad * 2, 2 + pad * 2);
+      } else if (style === 'tshape') {
+        ctx.fillRect(3 - pad, start - pad, 10 + pad * 2, t + pad * 2);
+        ctx.fillRect(start - pad, start - pad, t + pad * 2, 6 + pad * 2);
+      } else if (style === 'arrow') {
+        ctx.lineWidth = t + pad * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(4, 10);
+        ctx.lineTo(8, 5);
+        ctx.lineTo(12, 10);
+        ctx.stroke();
+      } else {
+        ctx.fillRect(2 - pad, start - pad, 12 + pad * 2, t + pad * 2);
+        ctx.fillRect(start - pad, 2 - pad, t + pad * 2, 12 + pad * 2);
       }
-      raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, []);
 
-  // Live clock
+    if (outline) drawShape('rgba(0,0,0,0.85)', 1);
+    drawShape(color, 0);
+  }, [style, color, thickness, outline]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={16}
+      height={16}
+      className="h-12 w-12 rounded-lg border border-white/10 bg-[#2a3038] p-1"
+      style={{ imageRendering: 'pixelated' }}
+    />
+  );
+};
+
+/** Real 16x16 pixel preview matching renderLowFirePng in mcpackBuilder.ts */
+const LowFirePreviewCanvas: React.FC<{ heightPct: number; soulTint: boolean }> = ({
+  heightPct,
+  soulTint,
+}) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
   useEffect(() => {
-    const upd = () => {
-      const f24 = Boolean(getMod('clock').settings.format24 ?? true);
-      setClockText(
-        new Date().toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: !f24,
-        }),
-      );
-    };
-    upd();
-    const id = setInterval(upd, 1000);
-    return () => clearInterval(id);
-  }, [modStates?.clock?.settings?.format24]);
+    const c = ref.current;
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 16, 16);
+    const maxH = Math.max(2, Math.min(12, Math.round((heightPct / 100) * 14)));
+    for (let x = 0; x < 16; x++) {
+      const wave = (x * 5) % Math.max(2, Math.ceil(maxH * 0.55));
+      const h = Math.max(2, maxH - wave);
+      ctx.fillStyle = soulTint ? '#0EA5E9' : '#F97316';
+      ctx.fillRect(x, 16 - h, 1, h);
+      if (h >= 3) {
+        ctx.fillStyle = soulTint ? '#BAE6FD' : '#FDE047';
+        ctx.fillRect(x, 15, 1, 1);
+      }
+    }
+  }, [heightPct, soulTint]);
 
-  // Stopwatch
-  useEffect(() => {
-    if (!swRunning) return;
-    const id = setInterval(() => setSwElapsed((t) => t + 0.1), 100);
-    return () => clearInterval(id);
-  }, [swRunning]);
+  return (
+    <canvas
+      ref={ref}
+      width={16}
+      height={16}
+      className="h-12 w-12 rounded-lg border border-white/10 bg-[#1a1617]"
+      style={{ imageRendering: 'pixelated' }}
+    />
+  );
+};
 
-  // CPS cleaner & WASD keys
-  useEffect(() => {
-    const clean = setInterval(() => {
-      const now = performance.now();
-      setClicks((prev) => prev.filter((t) => now - t < 1000));
-    }, 150);
-    const down = (e: KeyboardEvent) => {
-      const k = e.key.toLowerCase();
-      if (['w', 'a', 's', 'd'].includes(k)) setKeysDown((p) => ({ ...p, [k]: true }));
-    };
-    const up = (e: KeyboardEvent) => {
-      const k = e.key.toLowerCase();
-      if (['w', 'a', 's', 'd'].includes(k)) setKeysDown((p) => ({ ...p, [k]: false }));
-    };
-    window.addEventListener('keydown', down);
-    window.addEventListener('keyup', up);
-    return () => {
-      clearInterval(clean);
-      window.removeEventListener('keydown', down);
-      window.removeEventListener('keyup', up);
-    };
-  }, []);
+const ToggleButton: React.FC<{
+  enabled: boolean;
+  onToggle: () => void;
+  label?: string;
+}> = ({ enabled, onToggle, label }) => (
+  <button
+    type="button"
+    onClick={onToggle}
+    aria-pressed={enabled}
+    aria-label={label}
+    className={`min-w-[82px] rounded-lg px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+      enabled
+        ? 'bg-[#229a3b] text-white hover:bg-[#27b044]'
+        : 'bg-[#7d1c26] text-rose-100 hover:bg-[#96222e]'
+    }`}
+  >
+    {enabled ? 'Enabled' : 'Disabled'}
+  </button>
+);
 
-  // Edit HUD pointer drag handlers
-  const startWidgetDrag = (e: React.PointerEvent, id: string) => {
-    if (mode !== 'edit_hud') return;
-    e.stopPropagation();
-    const pos = widgetPos[id] ?? DEFAULT_WIDGET_POSITIONS[id];
-    if (!pos) return;
-    dragRef.current = {
-      id,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pos.x,
-      origY: pos.y,
-      origScale: pos.scale,
-    };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+export function App() {
+  const [tab, setTab] = useState<StudioTab>('resource');
+  const [config, setConfig] = usePersistentState<PackConfig>(
+    'flarial_real_pack_config_v1',
+    DEFAULT_PACK_CONFIG,
+  );
+  const [enabledScripts, setEnabledScripts] = usePersistentState<string[]>(
+    'flarial_real_scripts_v1',
+    ['action_bar_hud', 'death_coords', 'low_hp_alert'],
+  );
+  const [expandedScript, setExpandedScript] = useState<string | null>(null);
+  const [customServerName, setCustomServerName] = useState('');
+  const [customServerAddr, setCustomServerAddr] = useState('');
+  const [customServerPort, setCustomServerPort] = useState('19132');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => {
+      setNotice((cur) => (cur === msg ? null : cur));
+    }, 3500);
   };
 
-  const moveWidgetDrag = (e: React.PointerEvent) => {
-    const d = dragRef.current;
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!d || !rect || mode !== 'edit_hud') return;
-    const dx = e.clientX - d.startX;
-    const dy = e.clientY - d.startY;
-    if (editTool === 'move') {
-      const nx = Math.max(0, Math.min(92, d.origX + (dx / rect.width) * 100));
-      const ny = Math.max(0, Math.min(90, d.origY + (dy / rect.height) * 100));
-      setWidgetPos((prev) => ({
-        ...prev,
-        [d.id]: { ...(prev[d.id] ?? DEFAULT_WIDGET_POSITIONS[d.id]), x: nx, y: ny },
-      }));
-    } else {
-      const ns = Math.max(0.55, Math.min(2.0, d.origScale + dx / 180));
-      setWidgetPos((prev) => ({
-        ...prev,
-        [d.id]: { ...(prev[d.id] ?? DEFAULT_WIDGET_POSITIONS[d.id]), scale: Number(ns.toFixed(2)) },
-      }));
+  const copyText = async (text: string, id: string, okMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      showNotice(okMsg);
+      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1800);
+    } catch {
+      showNotice('Copy failed — please select and copy manually.');
     }
   };
 
-  const endWidgetDrag = () => {
-    dragRef.current = null;
+  const patch = (next: Partial<PackConfig>) => {
+    setConfig((prev) => ({ ...prev, ...next }));
   };
 
-  const selectedMod = useMemo(
-    () => FLARIAL_CATALOG.find((m) => m.id === selectedModId) ?? FLARIAL_CATALOG[0],
-    [selectedModId],
+  const enabledPackCount = useMemo(
+    () =>
+      [
+        config.crosshairEnabled,
+        config.lowFireEnabled,
+        config.noPumpkinEnabled,
+        config.clearFogEnabled,
+        config.darkHotbarEnabled,
+        config.noWeatherEnabled,
+        config.hudTagEnabled,
+      ].filter(Boolean).length,
+    [config],
   );
 
-  // Visual filter computed directly from live Visual modules
-  const sceneFilter = useMemo(() => {
-    const blurred = mode === 'clickgui';
-    const parts: string[] = [];
-    if (blurred) parts.push('blur(10px)');
-    if (getMod('fullbright').enabled) parts.push('brightness(1.12)');
-    if (getMod('deepfry').enabled) parts.push('contrast(1.85) saturate(2.3)');
-    else if (getMod('saturation').enabled) {
-      parts.push(`saturate(${Number(getMod('saturation').settings.amount || 1.25)})`);
+  const selectedScriptTemplates = useMemo(
+    () => SCRIPT_TEMPLATES.filter((s) => enabledScripts.includes(s.id)),
+    [enabledScripts],
+  );
+
+  const scriptsNeedBeta = useMemo(
+    () => selectedScriptTemplates.some((s) => Boolean(s.command)),
+    [selectedScriptTemplates],
+  );
+
+  const handleDownloadResourcePack = async () => {
+    if (enabledPackCount === 0) {
+      showNotice('Enable at least one real texture/fog tweak first.');
+      return;
     }
-    if (getMod('time_changer').enabled) {
-      const hr = Number(getMod('time_changer').settings.hour ?? 14);
-      if (hr < 6 || hr > 19) parts.push('brightness(0.68) hue-rotate(15deg)');
+    setBusy(true);
+    try {
+      const modules = JSON.parse(JSON.stringify(DEFAULT_MODULE_STATES));
+      Object.keys(modules).forEach((k) => {
+        modules[k].enabled = false;
+      });
+      modules.crosshair = {
+        enabled: config.crosshairEnabled,
+        settings: {
+          style: config.crosshairStyle,
+          color: config.crosshairColor,
+          thickness: config.crosshairThickness,
+          outline: config.crosshairOutline,
+        },
+      };
+      modules.low_fire = {
+        enabled: config.lowFireEnabled,
+        settings: {
+          fireHeight: config.fireHeight,
+          hideOverlay: config.soulFire,
+        },
+      };
+      modules.no_pumpkin = { enabled: config.noPumpkinEnabled, settings: {} };
+      modules.no_fog = {
+        enabled: config.clearFogEnabled,
+        settings: {
+          overworldFog: config.fogOverworld,
+          waterFog: config.fogWater,
+          lavaFog: config.fogLava,
+          snowFog: config.fogSnow,
+        },
+      };
+      modules.dark_hotbar = {
+        enabled: config.darkHotbarEnabled,
+        settings: {
+          slotOpacity: config.hotbarOpacity,
+          useThemeAccent: config.hotbarAccent,
+        },
+      };
+      modules.fps_boost = {
+        enabled: config.noWeatherEnabled,
+        settings: { noWeather: true },
+      };
+      modules.no_hurt_cam = {
+        enabled: config.hudTagEnabled,
+        settings: { showClientTag: config.hudTagEnabled },
+      };
+      modules.item_physics = { enabled: false, settings: {} };
+      modules.freelook = { enabled: false, settings: {} };
+      modules.fullbright = { enabled: false, settings: {} };
+
+      const profile: ClientProfile = {
+        id: 'real_studio',
+        name: 'Real Pack',
+        themeId: 'flarial_crimson',
+        selectedVersion: '1.21.50',
+        packName: config.packName.trim() || 'Flarial BE Pack',
+        modules,
+        hudLayout: {},
+        enabledScripts,
+        globalHudOpacity: 0.85,
+        globalHudRounding: 10,
+        globalHudBlur: false,
+        showWatermark: config.hudTagEnabled,
+      };
+
+      const res = await buildFlarialMcpack(profile, config.accent);
+      triggerDownload(res.blob, res.filename);
+      showNotice(`Downloaded ${res.filename} (${res.fileCount} real files)`);
+    } catch {
+      showNotice('Failed to generate .mcpack file.');
+    } finally {
+      setBusy(false);
     }
-    return parts.join(' ');
-  }, [mode, modStates]);
-
-  const sceneZoom = useMemo(() => {
-    let s = 1;
-    if (zoomActive && getMod('zoom').enabled) {
-      s *= Number(getMod('zoom').settings.factor || 2.0);
-    }
-    const ro = getMod('render_options');
-    if (ro.enabled && ro.settings.overrideFov) {
-      const fov = Number(ro.settings.fov || 110);
-      s *= Math.max(0.85, Math.min(1.4, 95 / fov));
-    }
-    if (freelookActive) s = Math.max(s, 1.05);
-    return s;
-  }, [zoomActive, freelookActive, modStates]);
-
-  const groupedSections = useMemo(() => {
-    const map: Record<string, ModuleSettingItem[]> = {};
-    for (const s of selectedMod.settings) {
-      const sec = s.section || 'Settings';
-      if (!map[sec]) map[sec] = [];
-      map[sec].push(s);
-    }
-    return Object.entries(map);
-  }, [selectedMod]);
-
-  const filteredByCategory = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return FLARIAL_CATEGORIES.map((cat) => {
-      const items = FLARIAL_CATALOG.filter((m) => {
-        if (m.category !== cat) return false;
-        if (!q) return true;
-        return m.name.toLowerCase().includes(q) || m.description.toLowerCase().includes(q);
-      }).sort((a, b) => Number(getMod(b.id).favorite) - Number(getMod(a.id).favorite));
-      return { cat, items };
-    }).filter((g) => g.items.length > 0);
-  }, [searchQuery, modStates]);
-
-  const greeting = useMemo(() => {
-    const h = new Date().getHours();
-    if (h < 12) return 'Good Morning!';
-    if (h < 18) return 'Good Afternoon!';
-    return 'Good Evening!';
-  }, []);
-
-  // ===================== LAUNCHER SCREEN =====================
-  if (mode === 'launcher') {
-    return (
-      <div className="relative h-screen w-screen overflow-hidden bg-[#120b0c] flex flex-col items-center justify-center p-6">
-        <img
-          src={SUNSET_BG}
-          alt="Minecraft Bedrock sunset backdrop"
-          className="absolute inset-0 h-full w-full object-cover"
-          style={{ filter: 'brightness(0.62) saturate(1.18)' }}
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              'linear-gradient(180deg, rgba(16,8,10,0.45) 0%, rgba(160,62,48,0.28) 45%, rgba(12,8,10,0.92) 100%)',
-          }}
-        />
-
-        <div className="relative z-10 flex flex-col items-center text-center w-full max-w-xs">
-          <div className="mb-4">
-            <FlarialEmblem size={56} />
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">{greeting}</h1>
-          <p className="text-sm text-zinc-200/85 mt-1 mb-7">Ready to play?</p>
-
-          <button
-            type="button"
-            onClick={handleLaunch}
-            className="w-full h-12 rounded-xl bg-[#FF2A43] hover:bg-[#ff4259] active:scale-[0.99] transition text-white font-bold text-base flex items-center justify-center gap-2 shadow-lg shadow-[#FF2A43]/30"
-          >
-            <ExternalLink className="h-4.5 w-4.5" />
-            Launch
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSettingsModalOpen(true)}
-            className="w-full h-12 rounded-xl bg-[#2a2224]/95 hover:bg-[#362c2f] transition text-white font-semibold text-base flex items-center justify-center gap-2 mt-3 border border-white/10"
-          >
-            <Settings className="h-4.5 w-4.5" />
-            Settings
-          </button>
-
-          <a
-            href="minecraft://"
-            className="mt-5 text-[11px] font-semibold text-[#FF5E71] hover:text-white underline underline-offset-4 transition"
-          >
-            Open original Minecraft Bedrock directly
-          </a>
-        </div>
-
-        <p className="absolute bottom-4 inset-x-4 text-center text-[9px] uppercase tracking-wider text-zinc-300/60">
-          NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
-        </p>
-
-        <FlarialSettingsModal
-          open={settingsModalOpen}
-          onClose={() => setSettingsModalOpen(false)}
-          moduleStates={modStates}
-          onResetAll={() => {
-            setModStates(DEFAULT_FLARIAL_STATE);
-            setWidgetPos(DEFAULT_WIDGET_POSITIONS);
-          }}
-        />
-      </div>
-    );
-  }
-
-  // ===================== LOADING SCREEN =====================
-  if (mode === 'loading') {
-    return (
-      <div className="h-screen w-screen bg-[#151112] flex flex-col items-center justify-center gap-4">
-        <div className="animate-pulse">
-          <FlarialEmblem size={68} />
-        </div>
-        <span className="text-sm font-medium text-zinc-300">Loading...</span>
-      </div>
-    );
-  }
-
-  // ===================== HELPER TO WRAP HUD WIDGETS =====================
-  const wrapHud = (id: string, node: React.ReactNode) => {
-    const pos = widgetPos[id] ?? DEFAULT_WIDGET_POSITIONS[id];
-    if (!pos) return null;
-    const isEdit = mode === 'edit_hud';
-    return (
-      <div
-        key={id}
-        onPointerDown={(e) => startWidgetDrag(e, id)}
-        onPointerMove={moveWidgetDrag}
-        onPointerUp={endWidgetDrag}
-        onPointerCancel={endWidgetDrag}
-        style={{
-          position: 'absolute',
-          left: `${pos.x}%`,
-          top: `${pos.y}%`,
-          transform: `scale(${pos.scale})`,
-          transformOrigin: 'top left',
-          touchAction: 'none',
-        }}
-        className={`no-select ${isEdit ? 'cursor-move z-30' : 'z-10'}`}
-      >
-        {isEdit ? (
-          <div className="relative border border-white/90 bg-white/[0.06] pt-0.5">
-            <span className="absolute -top-4 left-0 text-[9px] font-medium text-white whitespace-nowrap drop-shadow">
-              {pos.label}
-            </span>
-            {node}
-          </div>
-        ) : (
-          node
-        )}
-      </div>
-    );
   };
 
-  // ===================== RENDER LIVE GAME + CLICKGUI + EDIT HUD =====================
-  const fpsMod = getMod('fps');
-  const fpsText = String(fpsMod.settings.format || 'FPS:{value}').replace('{value}', String(fps));
-  const fogMod = getMod('fog_changer');
-  const blockOutlineMod = getMod('block_outline');
-  const dirMod = getMod('direction_hud');
-  const dirHeading = Number(dirMod.settings.heading ?? 67);
-  const crosshairMod = getMod('crosshair');
+  const handleDownloadScriptsPack = async () => {
+    if (selectedScriptTemplates.length === 0) {
+      showNotice('Select at least one script to export.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await buildScriptsBehaviorPack(
+        selectedScriptTemplates,
+        config.packName.trim() || 'Flarial BE',
+        config.accent,
+      );
+      triggerDownload(res.blob, res.filename);
+      showNotice(
+        res.usesBeta
+          ? `Downloaded ${res.filename} (enable Beta APIs in World Settings)`
+          : `Downloaded ${res.filename} (stable @minecraft/server)`,
+      );
+    } catch {
+      showNotice('Failed to generate scripts .mcpack.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openServerDeepLink = (name: string, address: string, port: number) => {
+    const cleanAddr = address.trim();
+    const cleanName = name.trim() || cleanAddr;
+    if (!cleanAddr) {
+      showNotice('Enter a valid server address.');
+      return;
+    }
+    const url = `minecraft://?addExternalServer=${encodeURIComponent(cleanName)}|${encodeURIComponent(`${cleanAddr}:${port}`)}`;
+    window.location.href = url;
+    showNotice(`Opening Minecraft Bedrock to add ${cleanName}...`);
+  };
+
+  const toggleScript = (id: string) => {
+    setEnabledScripts((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
 
   return (
     <div
-      ref={stageRef}
-      onClick={() => {
-        if (mode === 'game') setClicks((p) => [...p.filter((t) => performance.now() - t < 1000), performance.now()]);
-      }}
-      className="relative h-screen w-screen overflow-hidden bg-[#1e2d40] select-none"
+      className="min-h-screen bg-[#100c0d] text-[#f5f2f2]"
+      style={{ ['--fl-accent' as string]: config.accent }}
     >
-      {/* Minecraft Bedrock World Background */}
-      <img
-        src={WORLD_BG}
-        alt="Minecraft Bedrock in-game preview"
-        draggable={false}
-        className="absolute inset-0 h-full w-full object-cover transition-all duration-300"
-        style={{
-          filter: sceneFilter || 'none',
-          transform: `scale(${mode === 'clickgui' ? sceneZoom * 1.05 : sceneZoom})`,
-        }}
-      />
-
-      {/* Fog Changer live tint */}
-      {fogMod.enabled && fogMod.settings.changeColor && !fogMod.settings.disableFog && (
-        <div
-          className="absolute inset-0 pointer-events-none mix-blend-screen opacity-20"
-          style={{ backgroundColor: String(fogMod.settings.color || '#3B7EB5') }}
-        />
-      )}
-
-      {/* Top vanilla Bedrock buttons simulation */}
-      <div className="absolute top-2.5 left-1/2 -translate-x-1/2 flex gap-1 z-10 pointer-events-none opacity-80">
-        {['👁', '💬', '≡'].map((sym, i) => (
-          <div
-            key={i}
-            className="fl-hud-slot h-7 w-7 flex items-center justify-center text-xs text-zinc-200"
-          >
-            {sym}
+      {/* Header */}
+      <header className="sticky top-0 z-30 border-b border-[#2e2426] bg-[#141011]/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <FlarialEmblem size={30} className="shrink-0" />
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold tracking-tight text-white">
+                Flarial BE Studio
+              </h1>
+              <p className="truncate text-xs text-zinc-400">
+                Real .mcpack packs, @minecraft/server scripts &amp; honest Android overlay
+              </p>
+            </div>
           </div>
-        ))}
-      </div>
 
-      {/* Center Custom Crosshair */}
-      {crosshairMod.enabled && mode !== 'clickgui' && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-          <svg
-            width={Number(crosshairMod.settings.size || 18)}
-            height={Number(crosshairMod.settings.size || 18)}
-            viewBox="0 0 24 24"
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              tab === 'scripts'
+                ? void handleDownloadScriptsPack()
+                : void handleDownloadResourcePack()
+            }
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95 disabled:opacity-60"
+            style={{ backgroundColor: config.accent }}
           >
-            <rect
-              x="3"
-              y={12 - Number(crosshairMod.settings.thickness || 2) / 2}
-              width="18"
-              height={Number(crosshairMod.settings.thickness || 2)}
-              fill={String(crosshairMod.settings.color || '#FFFFFF')}
-            />
-            <rect
-              x={12 - Number(crosshairMod.settings.thickness || 2) / 2}
-              y="3"
-              width={Number(crosshairMod.settings.thickness || 2)}
-              height="18"
-              fill={String(crosshairMod.settings.color || '#FFFFFF')}
-            />
-          </svg>
+            <Download className="h-4 w-4" />
+            <span className="hidden sm:inline">
+              {tab === 'scripts' ? 'Download Scripts BP' : 'Download .mcpack'}
+            </span>
+            <span className="sm:hidden">Export</span>
+          </button>
         </div>
-      )}
 
-      {/* Block Outline visual preview */}
-      {blockOutlineMod.enabled && mode === 'game' && (
-        <div
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 translate-y-4 h-16 w-16 pointer-events-none opacity-75"
-          style={{
-            border: `${Math.max(1, Number(blockOutlineMod.settings.width || 0.02) * 120)}px solid ${String(
-              blockOutlineMod.settings.color || '#4EA8FF',
-            )}`,
-            backgroundColor: blockOutlineMod.settings.overlay3d
-              ? `${String(blockOutlineMod.settings.color || '#4EA8FF')}28`
-              : 'transparent',
-          }}
-        />
-      )}
-
-      {/* Circular Floating Flarial Button (Game Mode) */}
-      {mode === 'game' && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setMode('clickgui');
-          }}
-          aria-label="Open Flarial ClickGUI"
-          className="absolute left-4 top-[22%] z-20 h-11 w-11 rounded-full bg-[#120e0f]/95 border border-white/15 flex items-center justify-center shadow-xl hover:scale-105 transition"
-        >
-          <FlarialEmblem size={24} />
-        </button>
-      )}
-
-      {/* ================= LIVE HUD WIDGETS ================= */}
-      {fpsMod.enabled &&
-        wrapHud(
-          'fps',
-          <div
-            className="px-4 py-1 text-white font-semibold tracking-tight whitespace-nowrap"
-            style={{
-              backgroundColor: fpsMod.settings.bg ? 'rgba(30,44,58,0.68)' : 'transparent',
-              borderRadius: `${Number(fpsMod.settings.rounding || 0) * 20}px`,
-              fontSize: `${Math.max(10, Number(fpsMod.settings.textScale || 0.67) * 22)}px`,
-            }}
-          >
-            {fpsText}
-          </div>,
-        )}
-
-      {getMod('armor_hud').enabled &&
-        wrapHud(
-          'armor_hud',
-          <div
-            className={`flex ${getMod('armor_hud').settings.vertical ? 'flex-col' : 'flex-row'}`}
-            style={{ gap: `${Math.max(0, (Number(getMod('armor_hud').settings.spacing || 0.91) - 0.85) * 14)}px` }}
-          >
-            {[0, 1, 2, 3, 4].map((slot) => (
-              <div
-                key={slot}
-                className={`h-9 w-9 sm:h-10 sm:w-10 flex items-center justify-center ${
-                  getMod('armor_hud').settings.slotTexture ? 'fl-hud-slot' : 'bg-black/45 border border-white/15'
+        {/* Tab Navigation */}
+        <nav className="mx-auto flex max-w-5xl gap-1.5 overflow-x-auto px-4 pb-2.5">
+          {(
+            [
+              { id: 'resource', label: 'Resource Pack', icon: Package },
+              { id: 'scripts', label: 'Scripts Pack', icon: Code2 },
+              { id: 'servers', label: 'Servers', icon: Server },
+              { id: 'apk', label: 'Real Android APK', icon: Smartphone },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? 'bg-[#382c2f] text-white border border-white/15'
+                    : 'text-zinc-400 border border-transparent hover:bg-[#241d1f] hover:text-zinc-200'
                 }`}
               >
-                {slot < 4 && <Shield className="h-4 w-4 text-zinc-400/70" />}
-              </div>
-            ))}
-          </div>,
-        )}
-
-      {getMod('direction_hud').enabled &&
-        wrapHud(
-          'direction_hud',
-          <div className="flex flex-col items-center pointer-events-none">
-            <div className="flex items-end gap-2.5 text-zinc-200 font-medium text-xs tracking-wide border-t border-white/35 pt-1 px-2">
-              {['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'].map((dir, i) => (
-                <div key={dir} className="flex flex-col items-center">
-                  <div className="w-[1px] h-2.5 bg-white/75 mb-0.5" />
-                  <span className={i === 4 ? 'text-white font-bold' : 'text-zinc-300/80'}>
-                    {dir}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div className="text-white font-bold text-sm -mt-1 drop-shadow">
-              {dirHeading.toFixed(2)}
-            </div>
-          </div>,
-        )}
-
-      {getMod('stop_watch').enabled &&
-        wrapHud(
-          'stop_watch',
-          <div className="flex items-center gap-1">
-            <div className="px-4 py-1.5 bg-black/55 text-white text-sm font-medium">
-              {swElapsed === 0 && !swRunning ? 'Stop Watch' : `${swElapsed.toFixed(1)}s`}
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSwRunning((r) => !r);
-              }}
-              className="h-8 w-7 bg-black/55 text-white flex items-center justify-center hover:bg-black/75"
-              aria-label="Toggle stopwatch"
-            >
-              {swRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSwRunning(false);
-                setSwElapsed(0);
-              }}
-              className="h-8 w-7 bg-black/55 text-white text-xs font-bold flex items-center justify-center hover:bg-black/75"
-              aria-label="Reset stopwatch"
-            >
-              C
-            </button>
-          </div>,
-        )}
-
-      {getMod('coordinates').enabled &&
-        wrapHud(
-          'coordinates',
-          <div
-            className="px-2.5 py-1 text-xs font-mono text-white"
-            style={{ backgroundColor: getMod('coordinates').settings.bg ? 'rgba(0,0,0,0.55)' : 'transparent' }}
-          >
-            <div>XYZ: 124 68 -392</div>
-            {getMod('coordinates').settings.nether && <div className="text-zinc-300 text-[10px]">N: 15 68 -49</div>}
-          </div>,
-        )}
-
-      {getMod('clock').enabled &&
-        wrapHud(
-          'clock',
-          <div
-            className="px-3 py-1 text-xs font-mono text-white"
-            style={{ backgroundColor: getMod('clock').settings.bg ? 'rgba(0,0,0,0.55)' : 'transparent' }}
-          >
-            {clockText}
-          </div>,
-        )}
-
-      {getMod('cps').enabled &&
-        wrapHud(
-          'cps',
-          <div
-            className="px-3 py-1 text-xs font-mono text-white"
-            style={{ backgroundColor: getMod('cps').settings.bg ? 'rgba(0,0,0,0.55)' : 'transparent' }}
-          >
-            CPS: {clicks.length}
-          </div>,
-        )}
-
-      {getMod('keystrokes').enabled &&
-        wrapHud(
-          'keystrokes',
-          <div className="flex flex-col items-center gap-1">
-            <div
-              className={`h-8 w-8 flex items-center justify-center text-xs font-bold border border-white/20 ${
-                keysDown.w ? 'bg-[#FF2A43] text-white' : 'bg-black/55 text-white'
-              }`}
-            >
-              W
-            </div>
-            <div className="flex gap-1">
-              {['a', 's', 'd'].map((k) => (
-                <div
-                  key={k}
-                  className={`h-8 w-8 flex items-center justify-center text-xs font-bold border border-white/20 ${
-                    keysDown[k] ? 'bg-[#FF2A43] text-white' : 'bg-black/55 text-white'
-                  }`}
-                >
-                  {k.toUpperCase()}
-                </div>
-              ))}
-            </div>
-          </div>,
-        )}
-
-      {/* Minecraft-style Right Shortcut Buttons */}
-      {getMod('quick_drop').enabled &&
-        wrapHud(
-          'quick_drop',
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              showToast('Quick Drop triggered');
-            }}
-            className="fl-hud-slot h-12 w-12 flex items-center justify-center text-white"
-          >
-            <Check className="h-6 w-6 stroke-[2.5]" />
-          </button>,
-        )}
-
-      {getMod('tab_list').enabled &&
-        wrapHud(
-          'tab_list',
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              showToast('Tab List toggled');
-            }}
-            className="fl-hud-slot h-12 w-12 flex items-center justify-center text-white"
-          >
-            <List className="h-6 w-6" />
-          </button>,
-        )}
-
-      {getMod('zoom').enabled &&
-        wrapHud(
-          'zoom',
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setZoomActive((v) => !v);
-            }}
-            className={`fl-hud-slot h-12 w-12 flex items-center justify-center ${
-              zoomActive ? 'text-[#FF2A43]' : 'text-white'
-            }`}
-          >
-            <Search className="h-6 w-6" />
-          </button>,
-        )}
-
-      {getMod('freelook').enabled &&
-        wrapHud(
-          'freelook',
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setFreelookActive((v) => !v);
-              showToast(!freelookActive ? 'FreeLook ON (F5 / Camera)' : 'FreeLook OFF');
-            }}
-            className={`fl-hud-slot h-12 w-12 flex items-center justify-center ${
-              freelookActive ? 'text-[#FF2A43]' : 'text-white'
-            }`}
-          >
-            <Orbit className="h-6 w-6" />
-          </button>,
-        )}
-
-      {getMod('skin_stealer').enabled &&
-        mode === 'clickgui' &&
-        wrapHud(
-          'skin_stealer',
-          <div
-            className={getMod('skin_stealer').settings.gameBg ? 'fl-hud-slot h-12 w-12 flex items-center justify-center' : 'h-12 w-12 flex items-center justify-center rounded-lg'}
-            style={{
-              backgroundColor: getMod('skin_stealer').settings.gameBg
-                ? undefined
-                : String(getMod('skin_stealer').settings.bgColor || '#3a2c2f'),
-              color: String(getMod('skin_stealer').settings.iconColor || '#FFFFFF'),
-            }}
-          >
-            <FlarialIcon name="Copy" className="h-5 w-5" />
-          </div>,
-        )}
-
-      {/* Subtle bottom Minecraft touch hotbar preview */}
-      <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 hidden sm:flex pointer-events-none opacity-80">
-        {Array.from({ length: 9 }).map((_, i) => (
-          <div
-            key={i}
-            className={`fl-hud-slot h-9 w-9 ${i === 5 ? 'ring-2 ring-white/80 z-10' : ''}`}
-          />
-        ))}
-      </div>
-
-      {/* ================= HUD EDIT MODE (EXACT SCREENSHOT STYLE) ================= */}
-      {mode === 'edit_hud' && (
-        <div className="absolute inset-0 fl-edit-grid z-20 pointer-events-none">
-          <div className="absolute top-4 left-4 flex items-center gap-2 pointer-events-auto">
-            <button
-              type="button"
-              onClick={() => setMode('clickgui')}
-              className="rounded-lg bg-[#241d1f] border border-white/15 px-4 py-1.5 text-xs font-bold text-white hover:bg-[#342a2d]"
-            >
-              Exit
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditTool('move')}
-              className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white transition ${
-                editTool === 'move' ? 'bg-[#8e309e]' : 'bg-[#241d1f] border border-white/15'
-              }`}
-            >
-              Move
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditTool('resize')}
-              className={`rounded-lg px-4 py-1.5 text-xs font-bold text-white transition ${
-                editTool === 'resize' ? 'bg-[#8e309e]' : 'bg-[#241d1f] border border-white/15'
-              }`}
-            >
-              Resize
-            </button>
-          </div>
-          <p className="absolute bottom-14 left-1/2 -translate-x-1/2 text-[11px] font-medium text-white/80 bg-black/50 px-3 py-1 rounded-md">
-            {editTool === 'move'
-              ? 'Drag any box to reposition it'
-              : 'Drag any box left/right to resize it'}
-          </p>
-        </div>
-      )}
-
-      {/* ================= DUAL-PANEL FLOATING CLICKGUI ================= */}
-      {mode === 'clickgui' && (
-        <div className="absolute inset-0 z-30 flex items-center justify-between gap-3 p-2.5 sm:p-5 pointer-events-none">
-          {/* LEFT PANEL: MODULES */}
-          <div
-            className={`${
-              mobileSettingsOpen ? 'hidden sm:flex' : 'flex'
-            } fl-panel pointer-events-auto w-full sm:w-[320px] md:w-[345px] h-full max-h-[86vh] flex-col overflow-hidden`}
-          >
-            {/* Toolbar */}
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/8 bg-[#1e1719]">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setMode('launcher')}
-                  className="p-1 hover:opacity-80"
-                  title="Back to Launcher"
-                >
-                  <FlarialEmblem size={24} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsModalOpen(true)}
-                  aria-label="Open Settings"
-                  className="h-8 w-8 rounded-lg bg-[#2a2123] hover:bg-[#3a2f32] flex items-center justify-center text-zinc-200"
-                >
-                  <Settings className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('edit_hud')}
-                  aria-label="Edit HUD Layout"
-                  className="h-8 w-8 rounded-lg bg-[#2a2123] hover:bg-[#3a2f32] flex items-center justify-center text-zinc-200"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen((o) => !o)}
-                  aria-label="Search modules"
-                  className={`h-8 w-8 rounded-lg flex items-center justify-center ${
-                    searchOpen ? 'bg-[#FF2A43] text-white' : 'bg-[#2a2123] hover:bg-[#3a2f32] text-zinc-200'
-                  }`}
-                >
-                  <Search className="h-4 w-4" />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileSettingsOpen(false);
-                  setMode('game');
-                }}
-                aria-label="Close ClickGUI"
-                className="h-8 w-8 rounded-lg bg-[#2a2123] hover:bg-[#3a2f32] flex items-center justify-center text-zinc-200"
-              >
-                <DoorOpen className="h-4 w-4" />
+                <Icon className="h-3.5 w-3.5" style={active ? { color: config.accent } : undefined} />
+                <span>{label}</span>
               </button>
-            </div>
+            );
+          })}
+        </nav>
+      </header>
 
-            {searchOpen && (
-              <div className="px-3 pt-2.5">
+      <main className="mx-auto max-w-5xl space-y-5 px-4 py-5 pb-16">
+        {/* Honesty Banner */}
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-[#231914] p-4 text-xs leading-relaxed text-zinc-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <div>
+            <p className="font-semibold text-amber-300">
+              No fake shapes or mock toggles — only what truly works on Minecraft Bedrock
+            </p>
+            <p className="mt-1 text-zinc-300">
+              The YouTube Flarial mobile client uses closed-source C++ memory injection into{' '}
+              <code className="rounded bg-black/40 px-1 py-0.5 text-[11px] text-amber-200">
+                libminecraftpe.so
+              </code>
+              . A normal Android overlay app cannot read or modify Minecraft&apos;s engine. Every
+              fake widget has been removed — below you get real downloadable{' '}
+              <span className="font-medium text-white">.mcpack</span> textures/fogs, real{' '}
+              <span className="font-medium text-white">@minecraft/server</span> scripts, real
+              server links, and the cleaned 4-tool Android overlay APK.
+            </p>
+          </div>
+        </div>
+
+        {/* Toast notice */}
+        {notice && (
+          <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-white/15 bg-[#1f181a] px-4 py-2.5 text-xs font-medium text-white shadow-2xl">
+            {notice}
+          </div>
+        )}
+
+        {/* TAB 1: RESOURCE PACK */}
+        {tab === 'resource' && (
+          <section className="space-y-4">
+            {/* Pack identity bar */}
+            <div className="fl-panel grid gap-4 p-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-zinc-300">
+                  Pack Name inside Minecraft
+                </label>
                 <input
                   type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search modules..."
-                  autoFocus
-                  className="w-full rounded-lg bg-[#282022] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#FF2A43]"
+                  value={config.packName}
+                  onChange={(e) => patch({ packName: e.target.value })}
+                  placeholder="Flarial BE Pack"
+                  className="w-full rounded-xl border border-white/10 bg-[#141011] px-3 py-2 text-sm text-white outline-none focus:border-white/30"
                 />
               </div>
-            )}
-
-            {/* Module Scroll List */}
-            <div className="flex-1 overflow-y-auto fl-scroll px-2.5 py-2 space-y-2">
-              {filteredByCategory.map(({ cat, items }) => {
-                const isClosed = Boolean(collapsedCats[cat]);
-                return (
-                  <div key={cat} className="space-y-1.5">
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold text-zinc-300">
+                  Accent Color (Pack Icon, Hotbar Border &amp; HUD Tag)
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {ACCENT_SWATCHES.map((hex) => (
                     <button
+                      key={hex}
                       type="button"
-                      onClick={() => setCollapsedCats((p) => ({ ...p, [cat]: !p[cat] }))}
-                      className="flex items-center gap-1.5 px-1.5 py-1 text-xs font-semibold text-zinc-200 hover:text-white"
-                    >
-                      {isClosed ? (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                      <span>{cat}</span>
-                    </button>
+                      aria-label={`Select accent ${hex}`}
+                      onClick={() => patch({ accent: hex, crosshairColor: hex })}
+                      className={`h-8 w-8 rounded-lg border-2 transition ${
+                        config.accent.toLowerCase() === hex.toLowerCase()
+                          ? 'scale-105 border-white'
+                          : 'border-transparent opacity-80 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={config.accent}
+                    onChange={(e) => patch({ accent: e.target.value })}
+                    className="h-8 w-10 cursor-pointer rounded-lg border border-white/15 bg-transparent"
+                  />
+                </div>
+              </div>
+            </div>
 
-                    {!isClosed &&
-                      items.map((mod) => {
-                        const st = getMod(mod.id);
-                        const isSel = selectedModId === mod.id;
-                        return (
-                          <div
-                            key={mod.id}
-                            onClick={() => {
-                              setSelectedModId(mod.id);
-                              if (window.innerWidth < 640) setMobileSettingsOpen(true);
-                            }}
-                            className={`flex items-center justify-between gap-2 px-2.5 py-2 cursor-pointer transition ${
-                              isSel ? 'fl-row-selected' : 'fl-row hover:bg-[#2e2628]'
+            {/* Real modules grid */}
+            <div className="grid gap-3 md:grid-cols-2">
+              {/* Custom Crosshair */}
+              <div className="fl-panel flex flex-col gap-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Crosshair className="mt-0.5 h-5 w-5 shrink-0" style={{ color: config.accent }} />
+                    <div>
+                      <h2 className="text-sm font-bold text-white">Custom Crosshair</h2>
+                      <p className="text-xs text-zinc-400">
+                        Exports real <code className="text-zinc-300">textures/ui/crosshair.png</code>
+                      </p>
+                    </div>
+                  </div>
+                  <ToggleButton
+                    enabled={config.crosshairEnabled}
+                    onToggle={() => patch({ crosshairEnabled: !config.crosshairEnabled })}
+                    label="Toggle Custom Crosshair"
+                  />
+                </div>
+
+                {config.crosshairEnabled && (
+                  <div className="space-y-3 border-t border-white/5 pt-3">
+                    <div className="flex items-center gap-3">
+                      <CrosshairPreviewCanvas
+                        style={config.crosshairStyle}
+                        color={config.crosshairColor}
+                        thickness={config.crosshairThickness}
+                        outline={config.crosshairOutline}
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {CROSSHAIR_STYLES.map((st) => (
+                          <button
+                            key={st.value}
+                            type="button"
+                            onClick={() => patch({ crosshairStyle: st.value })}
+                            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                              config.crosshairStyle === st.value
+                                ? 'bg-white text-black'
+                                : 'bg-[#2a2123] text-zinc-300 hover:bg-[#382c2f]'
                             }`}
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <FlarialIcon name={mod.icon} className="h-4.5 w-4.5 text-white shrink-0" />
-                              <span className="text-[13px] font-medium text-white truncate">
-                                {mod.name}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleFav(mod.id);
-                                }}
-                                aria-label={`Favorite ${mod.name}`}
-                                className="p-0.5"
-                              >
-                                <Star
-                                  className={`h-4 w-4 ${
-                                    st.favorite ? 'fill-[#FF2A43] text-[#FF2A43]' : 'text-zinc-400/70'
-                                  }`}
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleMod(mod.id);
-                                }}
-                                className={`min-w-[74px] rounded-md px-2.5 py-1 text-[11px] font-bold text-white transition ${
-                                  st.enabled
-                                    ? 'bg-[#229a3b] hover:bg-[#28b045]'
-                                    : 'bg-[#7D1C26] hover:bg-[#962330]'
-                                }`}
-                              >
-                                {st.enabled ? 'Enabled' : 'Disabled'}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <label className="space-y-1 text-zinc-300">
+                        <span>Thickness: {config.crosshairThickness}px</span>
+                        <input
+                          type="range"
+                          min={1}
+                          max={3}
+                          step={1}
+                          value={config.crosshairThickness}
+                          onChange={(e) => patch({ crosshairThickness: Number(e.target.value) })}
+                          className="fl-slider"
+                        />
+                      </label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={config.crosshairOutline}
+                            onChange={(e) => patch({ crosshairOutline: e.target.checked })}
+                            className="h-4 w-4 accent-[#FF2A43]"
+                          />
+                          Outline
+                        </label>
+                        <input
+                          type="color"
+                          value={config.crosshairColor}
+                          onChange={(e) => patch({ crosshairColor: e.target.value })}
+                          className="h-8 w-10 cursor-pointer rounded border border-white/15 bg-transparent"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Low Fire */}
+              <div className="fl-panel flex flex-col gap-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Flame className="mt-0.5 h-5 w-5 shrink-0 text-orange-400" />
+                    <div>
+                      <h2 className="text-sm font-bold text-white">Low Fire</h2>
+                      <p className="text-xs text-zinc-400">
+                        Exports real <code className="text-zinc-300">fire_0.png</code> &amp;{' '}
+                        <code className="text-zinc-300">fire_1.png</code>
+                      </p>
+                    </div>
+                  </div>
+                  <ToggleButton
+                    enabled={config.lowFireEnabled}
+                    onToggle={() => patch({ lowFireEnabled: !config.lowFireEnabled })}
+                    label="Toggle Low Fire"
+                  />
+                </div>
+
+                {config.lowFireEnabled && (
+                  <div className="flex items-center gap-3 border-t border-white/5 pt-3">
+                    <LowFirePreviewCanvas heightPct={config.fireHeight} soulTint={config.soulFire} />
+                    <div className="flex-1 space-y-2 text-xs">
+                      <label className="block space-y-1 text-zinc-300">
+                        <span>Flame height: {config.fireHeight}%</span>
+                        <input
+                          type="range"
+                          min={15}
+                          max={70}
+                          step={5}
+                          value={config.fireHeight}
+                          onChange={(e) => patch({ fireHeight: Number(e.target.value) })}
+                          className="fl-slider"
+                        />
+                      </label>
+                      <label className="flex items-center gap-2 text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={config.soulFire}
+                          onChange={(e) => patch({ soulFire: e.target.checked })}
+                          className="h-4 w-4 accent-[#0EA5E9]"
+                        />
+                        Blue soul fire tint
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Glass Dark Hotbar */}
+              <div className="fl-panel flex flex-col gap-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <LayoutGrid className="mt-0.5 h-5 w-5 shrink-0 text-sky-400" />
+                    <div>
+                      <h2 className="text-sm font-bold text-white">Glass Dark Hotbar</h2>
+                      <p className="text-xs text-zinc-400">
+                        Exports real <code className="text-zinc-300">hotbar_0..8.png</code> +
+                        selected frame
+                      </p>
+                    </div>
+                  </div>
+                  <ToggleButton
+                    enabled={config.darkHotbarEnabled}
+                    onToggle={() => patch({ darkHotbarEnabled: !config.darkHotbarEnabled })}
+                    label="Toggle Glass Dark Hotbar"
+                  />
+                </div>
+
+                {config.darkHotbarEnabled && (
+                  <div className="space-y-3 border-t border-white/5 pt-3 text-xs">
+                    <div className="flex items-center justify-center gap-1 rounded-lg bg-[#20262e] p-2">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className="h-8 w-8 border"
+                          style={{
+                            backgroundColor: `rgba(14,11,14,${Math.max(0.25, config.hotbarOpacity / 100)})`,
+                            borderColor:
+                              i === 2
+                                ? config.hotbarAccent
+                                  ? config.accent
+                                  : '#FFFFFF'
+                                : 'rgba(255,255,255,0.16)',
+                            borderWidth: i === 2 ? 2 : 1,
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <label className="block space-y-1 text-zinc-300">
+                      <span>Slot darkness: {config.hotbarOpacity}%</span>
+                      <input
+                        type="range"
+                        min={30}
+                        max={95}
+                        step={5}
+                        value={config.hotbarOpacity}
+                        onChange={(e) => patch({ hotbarOpacity: Number(e.target.value) })}
+                        className="fl-slider"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={config.hotbarAccent}
+                        onChange={(e) => patch({ hotbarAccent: e.target.checked })}
+                        className="h-4 w-4 accent-[#FF2A43]"
+                      />
+                      Match selected slot border to accent color
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Clear Fog */}
+              <div className="fl-panel flex flex-col gap-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <CloudOff className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                    <div>
+                      <h2 className="text-sm font-bold text-white">Clear Fog</h2>
+                      <p className="text-xs text-zinc-400">
+                        Exports valid Bedrock <code className="text-zinc-300">fogs/*.json</code>
+                      </p>
+                    </div>
+                  </div>
+                  <ToggleButton
+                    enabled={config.clearFogEnabled}
+                    onToggle={() => patch({ clearFogEnabled: !config.clearFogEnabled })}
+                    label="Toggle Clear Fog"
+                  />
+                </div>
+
+                {config.clearFogEnabled && (
+                  <div className="grid grid-cols-2 gap-2 border-t border-white/5 pt-3 text-xs text-zinc-300">
+                    {(
+                      [
+                        ['fogOverworld', 'Overworld Air'],
+                        ['fogWater', 'Underwater'],
+                        ['fogLava', 'Lava'],
+                        ['fogSnow', 'Powder Snow'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={config[key]}
+                          onChange={(e) => patch({ [key]: e.target.checked })}
+                          className="h-4 w-4 accent-[#10B981]"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* No Pumpkin Blur */}
+              <div className="fl-panel flex items-start justify-between gap-3 p-4">
+                <div className="flex items-start gap-2.5">
+                  <EyeOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+                  <div>
+                    <h2 className="text-sm font-bold text-white">No Pumpkin Blur</h2>
+                    <p className="text-xs text-zinc-400">
+                      Replaces <code className="text-zinc-300">textures/misc/pumpkinblur.png</code>{' '}
+                      with transparent PNG
+                    </p>
+                  </div>
+                </div>
+                <ToggleButton
+                  enabled={config.noPumpkinEnabled}
+                  onToggle={() => patch({ noPumpkinEnabled: !config.noPumpkinEnabled })}
+                  label="Toggle No Pumpkin Blur"
+                />
+              </div>
+
+              {/* No Rain / Snow */}
+              <div className="fl-panel flex items-start justify-between gap-3 p-4">
+                <div className="flex items-start gap-2.5">
+                  <CloudRain className="mt-0.5 h-5 w-5 shrink-0 text-cyan-400" />
+                  <div>
+                    <h2 className="text-sm font-bold text-white">No Rain &amp; Snow</h2>
+                    <p className="text-xs text-zinc-400">
+                      Replaces <code className="text-zinc-300">rain.png</code> &amp;{' '}
+                      <code className="text-zinc-300">snow.png</code> for cleaner visuals &amp; FPS
+                    </p>
+                  </div>
+                </div>
+                <ToggleButton
+                  enabled={config.noWeatherEnabled}
+                  onToggle={() => patch({ noWeatherEnabled: !config.noWeatherEnabled })}
+                  label="Toggle No Rain and Snow"
+                />
+              </div>
+
+              {/* HUD Watermark Tag */}
+              <div className="fl-panel flex items-start justify-between gap-3 p-4 md:col-span-2">
+                <div className="flex items-start gap-2.5">
+                  <Tag className="mt-0.5 h-5 w-5 shrink-0 text-zinc-300" />
+                  <div>
+                    <h2 className="text-sm font-bold text-white">HUD Pack Tag</h2>
+                    <p className="text-xs text-zinc-400">
+                      Adds a clean top-left text label via{' '}
+                      <code className="text-zinc-300">ui/hud_screen.json</code> inside Minecraft
+                      Bedrock
+                    </p>
+                  </div>
+                </div>
+                <ToggleButton
+                  enabled={config.hudTagEnabled}
+                  onToggle={() => patch({ hudTagEnabled: !config.hudTagEnabled })}
+                  label="Toggle HUD Pack Tag"
+                />
+              </div>
+            </div>
+
+            {/* Download Action */}
+            <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-white/10 bg-[#1a1416] p-4 sm:flex-row sm:items-center">
+              <div className="text-xs text-zinc-300">
+                <span className="font-semibold text-white">{enabledPackCount} of 7</span> real
+                tweaks enabled. Open the downloaded <code className="text-white">.mcpack</code> in
+                Minecraft → Settings → Global Resources.
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleDownloadResourcePack()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition active:scale-95 disabled:opacity-60"
+                style={{ backgroundColor: config.accent }}
+              >
+                <Download className="h-4 w-4" />
+                Download Resource Pack (.mcpack)
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 2: SCRIPTS PACK */}
+        {tab === 'scripts' && (
+          <section className="space-y-4">
+            <div className="fl-panel flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  Real @minecraft/server Behavior Pack
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  These scripts read <span className="text-white">real</span> player coordinates,
+                  health, world day, kills &amp; effects directly inside your Bedrock worlds.
+                </p>
+              </div>
+              <span
+                className={`w-fit rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                  scriptsNeedBeta
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                }`}
+              >
+                {scriptsNeedBeta
+                  ? 'Uses 1.13.0-beta (Enable Beta APIs)'
+                  : 'Uses Stable 1.11.0 API'}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {SCRIPT_TEMPLATES.map((tpl) => {
+                const active = enabledScripts.includes(tpl.id);
+                const open = expandedScript === tpl.id;
+                return (
+                  <div key={tpl.id} className="fl-panel p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-bold text-white">{tpl.name}</h3>
+                          <span className="rounded bg-[#2d2326] px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+                            {tpl.category}
+                          </span>
+                          {tpl.command && (
+                            <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                              {tpl.command} · Beta APIs
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-zinc-400">{tpl.description}</p>
+                      </div>
+                      <ToggleButton
+                        enabled={active}
+                        onToggle={() => toggleScript(tpl.id)}
+                        label={`Toggle ${tpl.name}`}
+                      />
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-3 border-t border-white/5 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedScript(open ? null : tpl.id)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-zinc-300 hover:text-white"
+                      >
+                        {open ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        {open ? 'Hide JS code' : 'View JS code'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(tpl.code, tpl.id, `Copied ${tpl.name}`)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-zinc-300 hover:text-white"
+                      >
+                        {copiedId === tpl.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        Copy
+                      </button>
+                    </div>
+
+                    {open && (
+                      <pre className="fl-scroll mt-3 max-h-64 overflow-auto rounded-xl border border-white/10 bg-[#0d0a0b] p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
+                        {tpl.code}
+                      </pre>
+                    )}
                   </div>
                 );
               })}
             </div>
-          </div>
 
-          {/* RIGHT PANEL: MODULE SETTINGS */}
-          <div
-            className={`${
-              mobileSettingsOpen ? 'flex w-full' : 'hidden sm:flex sm:w-[320px] md:w-[350px]'
-            } fl-panel pointer-events-auto h-full max-h-[86vh] flex-col overflow-hidden`}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/8 bg-[#1e1719]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setMobileSettingsOpen(false)}
-                  className="sm:hidden h-7 px-2 rounded-md bg-white/10 text-[11px] font-bold text-white shrink-0"
-                >
-                  ←
-                </button>
-                <FlarialIcon name={selectedMod.icon} className="h-6 w-6 text-white shrink-0" />
-                <div className="min-w-0">
-                  <h2 className="text-sm font-bold text-white truncate">{selectedMod.name}</h2>
-                  <p className="text-[10px] text-zinc-400 truncate">{selectedMod.description}</p>
-                </div>
+            <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-white/10 bg-[#1a1416] p-4 sm:flex-row sm:items-center">
+              <div className="text-xs text-zinc-300">
+                <span className="font-semibold text-white">
+                  {selectedScriptTemplates.length} scripts
+                </span>{' '}
+                selected. Import <code className="text-white">flarial-be-scripts.mcpack</code> →
+                Activate under World Settings → Behavior Packs
+                {scriptsNeedBeta ? ' (turn ON Beta APIs).' : '.'}
               </div>
               <button
                 type="button"
-                onClick={() => resetModule(selectedMod)}
-                aria-label="Reset module settings"
-                className="h-8 w-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-white shrink-0"
+                disabled={busy}
+                onClick={() => void handleDownloadScriptsPack()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition active:scale-95 disabled:opacity-60"
+                style={{ backgroundColor: config.accent }}
               >
-                <RotateCcw className="h-4 w-4" />
+                <Download className="h-4 w-4" />
+                Download Scripts BP (.mcpack)
               </button>
             </div>
+          </section>
+        )}
 
-            {/* Settings Body with red left line */}
-            <div className="flex-1 overflow-y-auto fl-scroll px-4 py-3">
-              {selectedMod.settings.length === 0 ? (
-                <div className="h-40 flex items-center justify-center text-xs text-zinc-400">
-                  This module has no settings yet.
-                </div>
-              ) : (
-                <div className="border-l-2 border-[#FF2A43] pl-3.5 space-y-5">
-                  {groupedSections.map(([section, items]) => (
-                    <div key={section} className="space-y-2.5">
-                      <div>
-                        <h3 className="text-lg font-medium text-white">{section}</h3>
-                        <div className="h-[2px] w-16 bg-[#FF2A43] mt-0.5 rounded-full" />
-                      </div>
-
-                      {items.map((ctrl) => {
-                        const val = getMod(selectedMod.id).settings[ctrl.key] ?? ctrl.defaultValue;
-
-                        if (ctrl.type === 'toggle') {
-                          const on = Boolean(val);
-                          return (
-                            <div key={ctrl.key} className="fl-row px-3 py-2.5 flex items-center justify-between gap-3">
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold text-white">{ctrl.label}</div>
-                                <div className="text-[10px] text-zinc-400 leading-snug">
-                                  {ctrl.description}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setModSetting(selectedMod.id, ctrl.key, !on)}
-                                aria-label={ctrl.label}
-                                className={`h-6 w-11 rounded-full p-0.5 transition shrink-0 flex items-center ${
-                                  on ? 'bg-[#FF2A43] justify-end' : 'bg-[#6e5256] justify-start'
-                                }`}
-                              >
-                                <span className="h-5 w-5 rounded-full bg-white shadow" />
-                              </button>
-                            </div>
-                          );
-                        }
-
-                        if (ctrl.type === 'slider') {
-                          const num = Number(val);
-                          return (
-                            <div key={ctrl.key} className="fl-row px-3 py-2.5 space-y-2">
-                              <div>
-                                <div className="text-xs font-semibold text-white">{ctrl.label}</div>
-                                <div className="text-[10px] text-zinc-400 leading-snug">
-                                  {ctrl.description}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-16 rounded-md bg-[#342628] px-2 py-1 text-center font-mono text-[11px] font-bold text-white shrink-0">
-                                  {Number.isInteger(ctrl.step) ? num.toFixed(0) : num.toFixed(2)}
-                                </div>
-                                <input
-                                  type="range"
-                                  className="fl-slider"
-                                  min={ctrl.min ?? 0}
-                                  max={ctrl.max ?? 1}
-                                  step={ctrl.step ?? 0.01}
-                                  value={num}
-                                  onChange={(e) =>
-                                    setModSetting(selectedMod.id, ctrl.key, Number(e.target.value))
-                                  }
-                                />
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        if (ctrl.type === 'color') {
-                          return (
-                            <div key={ctrl.key} className="fl-row px-3 py-2.5 flex items-center justify-between gap-3">
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold text-white">{ctrl.label}</div>
-                                <div className="text-[10px] text-zinc-400">{ctrl.description}</div>
-                              </div>
-                              <input
-                                type="color"
-                                value={String(val)}
-                                onChange={(e) => setModSetting(selectedMod.id, ctrl.key, e.target.value)}
-                                className="h-9 w-9 rounded-lg border border-white/15 bg-transparent cursor-pointer shrink-0"
-                              />
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div key={ctrl.key} className="fl-row px-3 py-2.5 space-y-2">
-                            <div>
-                              <div className="text-xs font-semibold text-white">{ctrl.label}</div>
-                              <div className="text-[10px] text-zinc-400">{ctrl.description}</div>
-                            </div>
-                            <input
-                              type="text"
-                              value={String(val)}
-                              onChange={(e) => setModSetting(selectedMod.id, ctrl.key, e.target.value)}
-                              className="w-full rounded-md bg-[#342628] border border-white/10 px-2.5 py-1.5 font-mono text-xs text-white focus:outline-none focus:border-[#FF2A43]"
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              )}
+        {/* TAB 3: SERVERS */}
+        {tab === 'servers' && (
+          <section className="space-y-4">
+            {/* Custom server form */}
+            <div className="fl-panel p-4">
+              <h2 className="text-sm font-bold text-white">Add Custom Bedrock Server</h2>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Uses Minecraft&apos;s real{' '}
+                <code className="text-zinc-300">minecraft://?addExternalServer=</code> deep link.
+              </p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_100px_auto]">
+                <input
+                  type="text"
+                  value={customServerName}
+                  onChange={(e) => setCustomServerName(e.target.value)}
+                  placeholder="Server name"
+                  className="rounded-xl border border-white/10 bg-[#141011] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                />
+                <input
+                  type="text"
+                  value={customServerAddr}
+                  onChange={(e) => setCustomServerAddr(e.target.value)}
+                  placeholder="play.example.net"
+                  className="rounded-xl border border-white/10 bg-[#141011] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                />
+                <input
+                  type="number"
+                  value={customServerPort}
+                  onChange={(e) => setCustomServerPort(e.target.value)}
+                  placeholder="19132"
+                  className="rounded-xl border border-white/10 bg-[#141011] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    openServerDeepLink(
+                      customServerName,
+                      customServerAddr,
+                      Number(customServerPort) || 19132,
+                    )
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition active:scale-95"
+                  style={{ backgroundColor: config.accent }}
+                >
+                  <Plus className="h-4 w-4" />
+                  Add
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
 
-      {toast && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 rounded-lg bg-[#191415]/95 border border-[#FF2A43]/60 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xl">
-          {toast}
-        </div>
-      )}
+            <div className="grid gap-3 md:grid-cols-2">
+              {FEATURED_SERVERS.map((srv) => (
+                <div key={srv.id} className="fl-panel flex flex-col justify-between gap-3 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-white">{srv.name}</h3>
+                      <span className="rounded bg-[#2d2326] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                        {srv.region}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-zinc-400">{srv.mode}</p>
+                    <p className="mt-1.5 font-mono text-xs text-zinc-200">
+                      {srv.address}:{srv.port}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openServerDeepLink(srv.name, srv.address, srv.port)}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-white transition active:scale-95"
+                      style={{ backgroundColor: config.accent }}
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Add to Minecraft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyText(
+                          `${srv.address}:${srv.port}`,
+                          srv.id,
+                          `Copied ${srv.address}:${srv.port}`,
+                        )
+                      }
+                      className="inline-flex items-center justify-center rounded-xl border border-white/10 bg-[#261e20] px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-[#33292b]"
+                    >
+                      {copiedId === srv.id ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
-      <FlarialSettingsModal
-        open={settingsModalOpen}
-        onClose={() => setSettingsModalOpen(false)}
-        moduleStates={modStates}
-        onResetAll={() => {
-          setModStates(DEFAULT_FLARIAL_STATE);
-          setWidgetPos(DEFAULT_WIDGET_POSITIONS);
-        }}
-      />
+        {/* TAB 4: REAL ANDROID APK */}
+        {tab === 'apk' && (
+          <section className="space-y-4">
+            <div className="fl-panel p-4">
+              <h2 className="text-sm font-bold text-white">
+                What Actually Works Inside the Cleaned Android APK
+              </h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                Everything fake inside <code className="text-zinc-300">android-overlay/</code> was
+                deleted. The rebuilt APK keeps only 4 real OS-level tools drawn over original
+                Minecraft Bedrock (<code className="text-zinc-300">com.mojang.minecraftpe</code>):
+              </p>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {[
+                  {
+                    icon: Crosshair,
+                    title: 'Pass-Through Center Crosshair',
+                    desc: 'Uses FLAG_NOT_TOUCHABLE so all taps pass right through to Minecraft. 4 outlined styles (cross, dot, circle, tshape).',
+                  },
+                  {
+                    icon: Clock,
+                    title: 'Real System Clock',
+                    desc: 'Live device time (HH:mm) in a draggable overlay badge.',
+                  },
+                  {
+                    icon: Timer,
+                    title: 'Real Millisecond Stopwatch',
+                    desc: 'Uses SystemClock.elapsedRealtime() with real Start / Pause / Reset controls.',
+                  },
+                  {
+                    icon: BatteryCharging,
+                    title: 'Real Screen Hz + Battery %',
+                    desc: 'Reads actual display.refreshRate and Android BatteryManager level.',
+                  },
+                ].map(({ icon: Icon, title, desc }) => (
+                  <div key={title} className="fl-row flex items-start gap-3 p-3.5">
+                    <Icon className="mt-0.5 h-5 w-5 shrink-0" style={{ color: config.accent }} />
+                    <div>
+                      <h3 className="text-xs font-bold text-white">{title}</h3>
+                      <p className="mt-0.5 text-xs text-zinc-400">{desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="fl-panel space-y-3 p-4">
+              <div className="flex items-center gap-2">
+                <Terminal className="h-4 w-4" style={{ color: config.accent }} />
+                <h2 className="text-sm font-bold text-white">
+                  Build &amp; Download APK From Phone (GitHub Actions)
+                </h2>
+              </div>
+              <ol className="space-y-1.5 text-xs text-zinc-300">
+                <li>1. Push/sync this updated project to your GitHub repo.</li>
+                <li>
+                  2. Open GitHub on your phone → <strong className="text-white">Actions</strong> →{' '}
+                  <strong className="text-white">Build Flarial BE Overlay APK</strong>.
+                </li>
+                <li>3. Wait ~1–2 minutes for Gradle 8.7 to finish compiling.</li>
+                <li>
+                  4. Download <strong className="text-white">FlarialBE-Overlay-Client</strong>{' '}
+                  under <strong className="text-white">Artifacts</strong> and install the APK.
+                </li>
+                <li>
+                  5. Grant <strong className="text-white">Display over other apps</strong>, then tap{' '}
+                  <strong className="text-white">Launch Minecraft + Real Overlay</strong>.
+                </li>
+              </ol>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerDownload(
+                      new Blob([WORKFLOW_YAML], { type: 'text/yaml' }),
+                      'build-apk.yml',
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white"
+                  style={{ backgroundColor: config.accent }}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download build-apk.yml
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void copyText(WORKFLOW_YAML, 'yml', 'Copied build-apk.yml')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#261e20] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-[#33292b]"
+                >
+                  {copiedId === 'yml' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  Copy YAML
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
 
       <OfflineIndicator />
     </div>
   );
 }
+
+export default App;
